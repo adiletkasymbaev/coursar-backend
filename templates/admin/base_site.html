@@ -1,0 +1,63 @@
+{% extends 'admin/base_site.html' %}
+{% load static %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+    /* Убираем горизонтальный скролл */
+    body {
+        overflow-x: hidden;
+    }
+    
+    /* Оптимизация таблицы */
+    #result_list {
+        width: 100%;
+        table-layout: auto;
+    }
+    
+    #result_list th, #result_list td {
+        padding: 8px 12px;
+        font-size: 13px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 300px;
+    }
+    
+    #result_list th {
+        white-space: nowrap;
+    }
+    
+    /* Адаптивность для контейнера */
+    .changelist-form-container {
+        max-width: 100%;
+        overflow-x: auto;
+    }
+    
+    /* Уменьшаем отступы */
+    .module {
+        padding: 10px;
+    }
+    
+    /* Оптимизация формы */
+    .field-box {
+        margin-right: 20px;
+    }
+    
+    /* Перенос длинных значений */
+    td.field-phone, td.field-parent_phone, td.field_description {
+        word-break: break-word;
+        max-width: 200px;
+    }
+    
+    /* Заголовки */
+    h1 {
+        font-size: 20px;
+    }
+    
+    /* Фильтры */
+    #changelist-filter {
+        min-width: 200px;
+    }
+</style>
+{% endblock %}
