@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     'finance',
     'groups',
     'people',
+    'dashboards',
 ]
 
 MIDDLEWARE = [
@@ -118,8 +119,11 @@ AUTH_USER_MODEL = 'accounts.User'
 # === CORS HEADERS ===
 CORS_ALLOWED_ORIGINS = [
     'https://coursar.netlify.app',
-    'https://coursar.zhb-ken-bayliktar.kg'
-]   
+    'https://coursar.ukuk-kalkany-security.kg',
+    'https://coursarmock.netlify.app',
+    'https://oldbek.pythonanywhere.com'
+]
+# CORS_ALLOW_ALL_ORIGINS = True
 
 # Разрешить передачу credentials (cookies, authorization headers)
 CORS_ALLOW_CREDENTIALS = True
@@ -216,6 +220,10 @@ SPECTACULAR_SETTINGS = {
         {'name': 'groups', 'description': 'Группы и зачисления'},
         {'name': 'attendance', 'description': 'Посещаемость'},
         {'name': 'catalog', 'description': 'Курсы и аудитории'},
-        {'name': 'finance', 'description': 'Финансы (счета, платежи, расходы)'},
+        {'name': 'finance', 'description': 'Финансы (счета, платежи, расходы, доходы)'},
+        {'name': 'dashboards/owner', 'description': 'Дашборд владельца (финансы, метрики, продажи)'},
+        {'name': 'dashboards/manager', 'description': 'Дашборд менеджера (студенты, группы, задачи)'},
+        {'name': 'dashboards/mentor', 'description': 'Дашборд ментора (группы, расписание, посещаемость)'},
+        {'name': 'dashboards/admin', 'description': 'Дашборд администратора (система, пользователи, операции)'},
     ],
 }

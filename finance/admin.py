@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Sum
-from .models import Invoice, Payment, Expense
+from .models import Invoice, Payment, Expense, Income
 
 
 class PaymentInline(admin.TabularInline):
@@ -138,12 +138,12 @@ class PaymentAdmin(admin.ModelAdmin):
 
 @admin.register(Expense)
 class ExpenseAdmin(admin.ModelAdmin):
-    list_display = ['category', 'amount', 'expense_date', 'created_at']
+    list_display = ['category', 'amount', 'expense_date', 'created_by_name', 'created_at']
     list_filter = ['category', 'expense_date', 'created_at']
     search_fields = ['description', 'category']
     ordering = ['-expense_date']
     readonly_fields = ['created_at', 'created_by']
-    
+
     fieldsets = (
         (None, {
             'fields': ('category', 'amount', 'expense_date', 'description')
@@ -153,8 +153,44 @@ class ExpenseAdmin(admin.ModelAdmin):
             'classes': ('collapse',)
         }),
     )
-    
+
     def save_model(self, request, obj, form, change):
         if not change:
             obj.created_by = request.user
         super().save_model(request, obj, form, change)
+
+    def created_by_name(self, obj):
+        return obj.created_by.get_full_name()
+    created_by_name.short_description = 'Создал'
+
+
+@admin.register(Income)
+class IncomeAdmin(admin.ModelAdmin):
+    list_display = ['type', 'amount', 'income_date', 'student_name', 'created_by_name', 'created_at']
+    list_filter = ['type', 'income_date', 'created_at']
+    search_fields = ['description', 'student__last_name', 'student__first_name']
+    ordering = ['-income_date']
+    readonly_fields = ['created_at', 'created_by']
+
+    fieldsets = (
+        (None, {
+            'fields': ('type', 'amount', 'income_date', 'description', 'student')
+        }),
+        (_('Служебная информация'), {
+            'fields': ('created_by', 'created_at'),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)
+
+    def student_name(self, obj):
+        return obj.student.get_full_name() if obj.student else '-'
+    student_name.short_description = 'Студент'
+
+    def created_by_name(self, obj):
+        return obj.created_by.get_full_name()
+    created_by_name.short_description = 'Создал'

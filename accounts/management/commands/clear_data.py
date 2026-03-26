@@ -4,7 +4,9 @@ from accounts.models import User
 from people.models import Student, Mentor
 from catalog.models import Course, Room
 from groups.models import Group, Enrollment
-from finance.models import Invoice, Payment
+from finance.models import Invoice, Payment, Expense, Income
+from attendance.models import Attendance
+from audit.models import ActionLog
 
 
 class Command(BaseCommand):
@@ -37,6 +39,10 @@ class Command(BaseCommand):
         
         # Считаем количество записей до очистки
         stats_before = {
+            'action_logs': ActionLog.objects.count(),
+            'attendances': Attendance.objects.count(),
+            'incomes': Income.objects.count(),
+            'expenses': Expense.objects.count(),
             'payments': Payment.objects.count(),
             'invoices': Invoice.objects.count(),
             'enrollments': Enrollment.objects.count(),
@@ -48,43 +54,63 @@ class Command(BaseCommand):
         }
 
         # Очищаем в порядке, обратном созданию (из-за foreign keys)
-        
-        # 1. Платежи
+
+        # 1. Логи действий
+        self.stdout.write('🗑️  Удаляем логи действий...')
+        ActionLog.objects.all().delete()
+        self.stdout.write(f'   ✓ Удалено {stats_before["action_logs"]} логов')
+
+        # 2. Посещаемость
+        self.stdout.write('🗑️  Удаляем посещаемость...')
+        Attendance.objects.all().delete()
+        self.stdout.write(f'   ✓ Удалено {stats_before["attendances"]} записей')
+
+        # 3. Доходы
+        self.stdout.write('🗑️  Удаляем доходы...')
+        Income.objects.all().delete()
+        self.stdout.write(f'   ✓ Удалено {stats_before["incomes"]} доходов')
+
+        # 4. Расходы
+        self.stdout.write('🗑️  Удаляем расходы...')
+        Expense.objects.all().delete()
+        self.stdout.write(f'   ✓ Удалено {stats_before["expenses"]} расходов')
+
+        # 5. Платежи
         self.stdout.write('🗑️  Удаляем платежи...')
         Payment.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["payments"]} платежей')
 
-        # 2. Счета
+        # 6. Счета
         self.stdout.write('🗑️  Удаляем счета...')
         Invoice.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["invoices"]} счетов')
 
-        # 3. Зачисления
+        # 7. Зачисления
         self.stdout.write('🗑️  Удаляем зачисления...')
         Enrollment.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["enrollments"]} зачислений')
 
-        # 4. Группы
+        # 8. Группы
         self.stdout.write('🗑️  Удаляем группы...')
         Group.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["groups"]} групп')
 
-        # 5. Студенты
+        # 9. Студенты
         self.stdout.write('🗑️  Удаляем студентов...')
         Student.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["students"]} студентов')
 
-        # 6. Менторы
+        # 10. Менторы
         self.stdout.write('🗑️  Удаляем менторов...')
         Mentor.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["mentors"]} менторов')
 
-        # 7. Кабинеты
+        # 11. Кабинеты
         self.stdout.write('🗑️  Удаляем кабинеты...')
         Room.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["rooms"]} кабинетов')
 
-        # 8. Курсы
+        # 12. Курсы
         self.stdout.write('🗑️  Удаляем курсы...')
         Course.objects.all().delete()
         self.stdout.write(f'   ✓ Удалено {stats_before["courses"]} курсов')

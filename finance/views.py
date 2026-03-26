@@ -9,14 +9,17 @@ from django.utils.timezone import now, timedelta
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample
 from drf_spectacular.types import OpenApiTypes
 
-from finance.models import Invoice, Payment, Expense
+from finance.models import Invoice, Payment, Expense, Income
 from finance.serializers import (
     InvoiceListSerializer, InvoiceCreateSerializer,
     InvoiceDetailSerializer, InvoiceUpdateSerializer,
     PaymentListSerializer, PaymentCreateSerializer,
     PaymentDetailSerializer,
     ExpenseListSerializer, ExpenseCreateSerializer,
-    ExpenseDetailSerializer, FinanceStatsSerializer
+    ExpenseDetailSerializer,
+    IncomeListSerializer, IncomeCreateSerializer,
+    IncomeDetailSerializer,
+    FinanceStatsSerializer
 )
 from accounts.models import User
 
@@ -523,6 +526,118 @@ class ExpenseDeleteView(generics.DestroyAPIView):
         return Expense.objects.all()
 
 
+# ==================== INCOME VIEWS ====================
+
+@extend_schema(
+    tags=['finance'],
+    summary='Список доходов',
+    description='Получение списка всех доходов с фильтрацией',
+    parameters=[
+        OpenApiParameter('type', OpenApiTypes.STR, description='Тип дохода (book_sale/material_sale/...)'),
+        OpenApiParameter('student', OpenApiTypes.UUID, description='ID студента'),
+        OpenApiParameter('date_from', OpenApiTypes.DATE, description='Дата от'),
+        OpenApiParameter('date_to', OpenApiTypes.DATE, description='Дата до'),
+        OpenApiParameter('ordering', OpenApiTypes.STR, description='Сортировка (-income_date, -amount)'),
+    ],
+    responses={
+        200: IncomeListSerializer(many=True),
+        401: OpenApiTypes.OBJECT
+    }
+)
+class IncomeListView(generics.ListAPIView):
+    """Список доходов с фильтрацией"""
+    serializer_class = IncomeListSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = StandardPagination
+    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filterset_fields = ['type', 'student']
+    ordering_fields = ['income_date', 'amount', 'created_at']
+    ordering = ['-income_date']
+
+    def get_queryset(self):
+        queryset = Income.objects.select_related('student', 'created_by').all()
+
+        # Фильтрация по датам
+        date_from = self.request.query_params.get('date_from')
+        date_to = self.request.query_params.get('date_to')
+        if date_from:
+            queryset = queryset.filter(income_date__gte=date_from)
+        if date_to:
+            queryset = queryset.filter(income_date__lte=date_to)
+
+        return queryset
+
+
+@extend_schema(
+    tags=['finance'],
+    summary='Создание дохода',
+    description='Создание нового дохода (продажа книг, консультации и т.д.)',
+    request=IncomeCreateSerializer,
+    responses={
+        201: IncomeDetailSerializer,
+        400: OpenApiTypes.OBJECT,
+        401: OpenApiTypes.OBJECT
+    },
+    examples=[
+        OpenApiExample(
+            'Продажа книги',
+            value={
+                'type': 'book_sale',
+                'amount': 500,
+                'description': 'Продажа учебника по Python',
+                'income_date': '2024-03-19',
+                'student_id': 'uuid-студента'
+            },
+            status_codes=[201]
+        )
+    ]
+)
+class IncomeCreateView(generics.CreateAPIView):
+    """Создание дохода"""
+    serializer_class = IncomeCreateSerializer
+    permission_classes = [IsAuthenticated]
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+
+@extend_schema(
+    tags=['finance'],
+    summary='Детальная информация о доходе',
+    description='Получение полной информации о доходе',
+    responses={
+        200: IncomeDetailSerializer,
+        404: OpenApiTypes.OBJECT
+    }
+)
+class IncomeDetailView(generics.RetrieveAPIView):
+    """Детальная информация о доходе"""
+    serializer_class = IncomeDetailSerializer
+    permission_classes = [IsAuthenticated]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return Income.objects.select_related('student', 'created_by').all()
+
+
+@extend_schema(
+    tags=['finance'],
+    summary='Удаление дохода',
+    description='Удаление дохода',
+    responses={
+        204: None,
+        404: OpenApiTypes.OBJECT
+    }
+)
+class IncomeDeleteView(generics.DestroyAPIView):
+    """Удаление дохода"""
+    permission_classes = [IsAuthenticated]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return Income.objects.all()
+
+
 # ==================== FINANCE STATS VIEW ====================
 
 @extend_schema(
@@ -576,6 +691,13 @@ class FinanceStatsView(APIView):
         )
         total_expenses = expenses.aggregate(total=Sum('amount'))['total'] or 0
 
+        # Доходы (прочие)
+        incomes = Income.objects.filter(
+            income_date__gte=date_from,
+            income_date__lte=date_to
+        )
+        total_income = incomes.aggregate(total=Sum('amount'))['total'] or 0
+
         # Просроченные счета
         overdue_invoices = [inv for inv in invoices if inv.status == 'overdue']
         overdue_count = len(overdue_invoices)
@@ -584,8 +706,8 @@ class FinanceStatsView(APIView):
         # Остаток к оплате
         total_remaining = sum(inv.remaining for inv in invoices if not inv.is_cancelled)
 
-        # Чистая прибыль
-        net_profit = total_paid - total_expenses
+        # Чистая прибыль (платежи + прочие доходы - расходы)
+        net_profit = total_paid + total_income - total_expenses
 
         stats = {
             'total_invoices': total_invoices,
@@ -593,6 +715,7 @@ class FinanceStatsView(APIView):
             'total_paid': total_paid,
             'total_remaining': total_remaining,
             'total_expenses': total_expenses,
+            'total_income': total_income,
             'net_profit': net_profit,
             'overdue_invoices': overdue_count,
             'overdue_amount': overdue_amount

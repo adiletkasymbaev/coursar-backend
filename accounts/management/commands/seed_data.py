@@ -6,7 +6,9 @@ from accounts.models import User
 from people.models import Student, Mentor
 from catalog.models import Course, Room
 from groups.models import Group, Enrollment
-from finance.models import Invoice, Payment
+from finance.models import Invoice, Payment, Expense, Income
+from attendance.models import Attendance
+from audit.models import ActionLog
 
 
 class Command(BaseCommand):
@@ -398,21 +400,21 @@ class Command(BaseCommand):
 
         # ==================== СЧЕТА И ПЛАТЕЖИ ====================
         self.stdout.write('💰 Создаём счета и платежи...')
-        
+
         invoices_count = 0
         payments_count = 0
-        
+
         active_enrollments = Enrollment.objects.filter(status=Enrollment.Status.ACTIVE)
-        
+
         for enrollment in active_enrollments:
             # Создаём 1-3 счёта для каждого активного зачисления
             num_invoices = random.randint(1, 3)
-            
+
             for i in range(num_invoices):
                 period_start = enrollment.enrolled_at + timedelta(days=30*i)
                 period_end = period_start + timedelta(days=30)
                 due_date = period_start + timedelta(days=10)
-                
+
                 invoice = Invoice.objects.create(
                     enrollment=enrollment,
                     student=enrollment.student,
@@ -425,14 +427,12 @@ class Command(BaseCommand):
                     created_by=users['manager1'],
                 )
                 invoices_count += 1
+
+                # Создаём платежи с разной логикой
+                invoice_status = random.random()
                 
-                # Создаём платежи (не все счета оплачены)
-                if random.random() < 0.7:  # 70% счетов оплачены
+                if invoice_status < 0.5:  # 50% - полностью оплачены
                     payment_amount = invoice.amount
-                    # Некоторые платят частями
-                    if random.random() < 0.3:
-                        payment_amount = int(invoice.amount * random.uniform(0.5, 0.8))
-                    
                     Payment.objects.create(
                         invoice=invoice,
                         student=enrollment.student,
@@ -441,9 +441,242 @@ class Command(BaseCommand):
                         accepted_by=users['manager1'],
                     )
                     payments_count += 1
-        
+                    
+                elif invoice_status < 0.7:  # 20% - частичная оплата
+                    payment_amount = int(invoice.amount * random.uniform(0.3, 0.7))
+                    Payment.objects.create(
+                        invoice=invoice,
+                        student=enrollment.student,
+                        amount=payment_amount,
+                        paid_at=due_date - timedelta(days=random.randint(0, 3)),
+                        accepted_by=users['manager1'],
+                    )
+                    payments_count += 1
+                # 30% - не оплачены (должники)
+
         self.stdout.write(f'   ✓ Создано {invoices_count} счетов')
         self.stdout.write(f'   ✓ Создано {payments_count} платежей')
+
+        # ==================== РАСХОДЫ ====================
+        self.stdout.write('💸 Создаём расходы...')
+        
+        expenses_count = 0
+        today = now().date()
+        
+        # Расходы за текущий и предыдущий месяц
+        for month_offset in range(2):
+            if month_offset == 0:
+                month_start = today.replace(day=1)
+            else:
+                if today.month == 1:
+                    month_start = today.replace(year=today.year - 1, month=12, day=1)
+                else:
+                    month_start = today.replace(month=today.month - 1, day=1)
+            
+            # Зарплата ментором
+            for mentor in mentors.values():
+                salary_amount = random.randint(15000, 30000)
+                Expense.objects.create(
+                    category=Expense.Category.SALARY,
+                    amount=salary_amount,
+                    description=f'Зарплата {mentor.full_name}',
+                    expense_date=month_start + timedelta(days=25),
+                    created_by=users['director'],
+                )
+                expenses_count += 1
+            
+            # Аренда
+            Expense.objects.create(
+                category=Expense.Category.RENT,
+                amount=random.randint(40000, 60000),
+                description='Аренда помещения за месяц',
+                expense_date=month_start + timedelta(days=1),
+                created_by=users['director'],
+            )
+            expenses_count += 1
+            
+            # Коммунальные
+            Expense.objects.create(
+                category=Expense.Category.UTILITY,
+                amount=random.randint(3000, 8000),
+                description='Коммунальные услуги',
+                expense_date=month_start + timedelta(days=15),
+                created_by=users['director'],
+            )
+            expenses_count += 1
+            
+            # Маркетинг
+            Expense.objects.create(
+                category=Expense.Category.MARKETING,
+                amount=random.randint(5000, 15000),
+                description='Реклама в Instagram и таргет',
+                expense_date=month_start + timedelta(days=5),
+                created_by=users['director'],
+            )
+            expenses_count += 1
+            
+            # Налоги
+            Expense.objects.create(
+                category=Expense.Category.TAXES,
+                amount=random.randint(8000, 15000),
+                description='Налоговые отчисления',
+                expense_date=month_start + timedelta(days=20),
+                created_by=users['director'],
+            )
+            expenses_count += 1
+            
+            # Прочие расходы (случайные)
+            other_categories = [
+                (Expense.Category.SUPPLY, 'Расходные материалы', 2000, 5000),
+                (Expense.Category.SOFTWARE, 'Подписка на сервисы', 1000, 3000),
+                (Expense.Category.TRAINING, 'Обучение сотрудников', 5000, 10000),
+                (Expense.Category.MAINTENANCE, 'Техническое обслуживание', 2000, 4000),
+                (Expense.Category.BOOKS, 'Учебные материалы', 1000, 3000),
+            ]
+            
+            for category, desc, min_amt, max_amt in other_categories:
+                if random.random() < 0.5:  # 50% вероятность
+                    Expense.objects.create(
+                        category=category,
+                        amount=random.randint(min_amt, max_amt),
+                        description=desc,
+                        expense_date=month_start + timedelta(days=random.randint(1, 28)),
+                        created_by=users['director'],
+                    )
+                    expenses_count += 1
+        
+        self.stdout.write(f'   ✓ Создано {expenses_count} расходов')
+
+        # ==================== ДОХОДЫ ====================
+        self.stdout.write('💵 Создаём прочие доходы...')
+        
+        incomes_count = 0
+        
+        # Продажа книг и материалов
+        for i in range(random.randint(5, 15)):
+            income_date = today - timedelta(days=random.randint(0, 60))
+            student = random.choice(students)
+            
+            Income.objects.create(
+                type=random.choice([Income.Type.BOOK_SALE, Income.Type.MATERIAL_SALE]),
+                amount=random.randint(500, 2000),
+                description='Продажа учебных материалов',
+                income_date=income_date,
+                student=student,
+                created_by=users['manager1'],
+            )
+            incomes_count += 1
+        
+        # Индивидуальные консультации
+        for i in range(random.randint(3, 8)):
+            income_date = today - timedelta(days=random.randint(0, 60))
+            student = random.choice(students)
+            
+            Income.objects.create(
+                type=Income.Type.INDIVIDUAL_CONSULTATION,
+                amount=random.randint(1000, 3000),
+                description='Индивидуальная консультация',
+                income_date=income_date,
+                student=student,
+                created_by=users['manager1'],
+            )
+            incomes_count += 1
+        
+        self.stdout.write(f'   ✓ Создано {incomes_count} доходов')
+
+        # ==================== ПОСЕЩАЕМОСТЬ ====================
+        self.stdout.write('📅 Создаём посещаемость...')
+        
+        attendance_count = 0
+        today = now().date()
+        
+        # Посещаемость за последние 30 дней
+        active_enrollments = Enrollment.objects.filter(
+            status__in=[Enrollment.Status.ACTIVE, Enrollment.Status.FROZEN]
+        )
+        
+        for enrollment in active_enrollments:
+            group = enrollment.group
+            schedule_days = group.schedule if group.schedule else []
+            
+            if not schedule_days:
+                continue
+            
+            # Определяем дни занятий по расписанию
+            weekday_map = {
+                'monday': 0, 'tuesday': 1, 'wednesday': 2,
+                'thursday': 3, 'friday': 4, 'saturday': 5, 'sunday': 6
+            }
+            
+            lesson_weekdays = [weekday_map.get(day['day']) for day in schedule_days]
+            
+            for days_ago in range(30):
+                check_date = today - timedelta(days=days_ago)
+                
+                if check_date.weekday() in lesson_weekdays:
+                    status_choice = random.random()
+                    
+                    if status_choice < 0.7:  # 70% присутствовали
+                        status = 'present'
+                    elif status_choice < 0.85:  # 15% опоздали
+                        status = 'late'
+                    elif status_choice < 0.95:  # 10% отсутствовали
+                        status = 'absent'
+                    else:  # 5% пробные
+                        status = 'trial'
+                    
+                    Attendance.objects.create(
+                        enrollment=enrollment,
+                        student=enrollment.student,
+                        group=group,
+                        lesson_date=check_date,
+                        status=status,
+                        note='' if status in ['present', 'late'] else random.choice(['', 'Болеет', 'Семейные обстоятельства', '']),
+                        marked_by=users['manager1'],
+                    )
+                    attendance_count += 1
+        
+        self.stdout.write(f'   ✓ Создано {attendance_count} записей посещаемости')
+
+        # ==================== ACTION LOGS ====================
+        self.stdout.write('📝 Создаём логи действий...')
+        
+        logs_count = 0
+        actions = [
+            'enrollment_created', 'status_changed', 'invoice_created',
+            'payment_accepted', 'price_changed', 'freeze_set'
+        ]
+        entity_types = ['student', 'group', 'enrollment', 'invoice', 'payment']
+        
+        for i in range(random.randint(100, 200)):
+            user = random.choice(list(users.values()))
+            action = random.choice(actions)
+            entity_type = random.choice(entity_types)
+            
+            # Находим случайную сущность для лога
+            if entity_type == 'student' and students:
+                entity = random.choice(students)
+            elif entity_type == 'group' and groups:
+                entity = random.choice(list(groups.values()))
+            elif entity_type == 'enrollment':
+                entity = Enrollment.objects.order_by('?').first()
+            elif entity_type == 'invoice':
+                entity = Invoice.objects.order_by('?').first()
+            elif entity_type == 'payment':
+                entity = Payment.objects.order_by('?').first()
+            else:
+                continue
+            
+            ActionLog.objects.create(
+                user=user,
+                action=action,
+                entity_type=entity_type,
+                entity_id=entity.id,
+                payload={'note': 'Автоматически созданный лог'},
+            )
+            logs_count += 1
+        
+        self.stdout.write(f'   ✓ Создано {logs_count} логов действий')
 
         # ==================== ИТОГИ ====================
         self.stdout.write(self.style.SUCCESS('\n✅ База данных успешно заполнена!'))
@@ -457,7 +690,11 @@ class Command(BaseCommand):
         self.stdout.write(f'   • Зачислений: {enrollments_count}')
         self.stdout.write(f'   • Счетов: {invoices_count}')
         self.stdout.write(f'   • Платежей: {payments_count}')
-        
+        self.stdout.write(f'   • Расходов: {expenses_count}')
+        self.stdout.write(f'   • Доходов: {incomes_count}')
+        self.stdout.write(f'   • Записей посещаемости: {attendance_count}')
+        self.stdout.write(f'   • Логов действий: {logs_count}')
+
         self.stdout.write(self.style.WARNING('\n🔐 Данные для входа:'))
         self.stdout.write('   • director / 123456 (Директор)')
         self.stdout.write('   • admin / 123456 (Администратор)')

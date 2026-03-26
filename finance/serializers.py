@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.utils.timezone import now
-from finance.models import Invoice, Payment, Expense
+from finance.models import Invoice, Payment, Expense, Income
 from people.models import Student
 from groups.models import Enrollment, Group
 from accounts.models import User
@@ -307,6 +307,74 @@ class ExpenseDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+# ==================== INCOME SERIALIZERS ====================
+
+class IncomeListSerializer(serializers.ModelSerializer):
+    """Сериализатор для списка доходов"""
+    type_display = serializers.CharField(source='get_type_display', read_only=True)
+    student = StudentShortSerializer(read_only=True)
+    created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
+
+    class Meta:
+        model = Income
+        fields = [
+            'id', 'type', 'type_display', 'amount',
+            'description', 'income_date', 'student',
+            'created_by_name', 'created_at'
+        ]
+        read_only_fields = fields
+
+
+class IncomeCreateSerializer(serializers.ModelSerializer):
+    """Сериализатор для создания дохода"""
+    student_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
+
+    class Meta:
+        model = Income
+        fields = [
+            'id', 'type', 'amount', 'description', 'income_date', 'student_id'
+        ]
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Сумма дохода должна быть больше 0")
+        return value
+
+    def validate(self, attrs):
+        student_id = attrs.get('student_id')
+        
+        # Проверка студента
+        if student_id:
+            try:
+                student = Student.objects.get(id=student_id)
+                attrs['student'] = student
+                attrs.pop('student_id', None)
+            except Student.DoesNotExist:
+                raise serializers.ValidationError({'student_id': 'Студент не найден'})
+        
+        return attrs
+
+    def create(self, validated_data):
+        validated_data['created_by'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+class IncomeDetailSerializer(serializers.ModelSerializer):
+    """Сериализатор для детальной информации о доходе"""
+    type_display = serializers.CharField(source='get_type_display', read_only=True)
+    student = StudentShortSerializer(read_only=True)
+    created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
+
+    class Meta:
+        model = Income
+        fields = [
+            'id', 'type', 'type_display', 'amount',
+            'description', 'income_date', 'student',
+            'created_by_name', 'created_at'
+        ]
+        read_only_fields = fields
+
+
 # ==================== FINANCE STATS SERIALIZERS ====================
 
 class FinanceStatsSerializer(serializers.Serializer):
@@ -316,6 +384,7 @@ class FinanceStatsSerializer(serializers.Serializer):
     total_paid = serializers.DecimalField(max_digits=12, decimal_places=2)
     total_remaining = serializers.DecimalField(max_digits=12, decimal_places=2)
     total_expenses = serializers.DecimalField(max_digits=12, decimal_places=2)
+    total_income = serializers.DecimalField(max_digits=12, decimal_places=2)
     net_profit = serializers.DecimalField(max_digits=12, decimal_places=2)
     overdue_invoices = serializers.IntegerField()
     overdue_amount = serializers.DecimalField(max_digits=12, decimal_places=2)

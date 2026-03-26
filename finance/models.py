@@ -133,11 +133,20 @@ class Payment(models.Model):
     
 class Expense(models.Model):
     class Category(models.TextChoices):
-        SALARY  = 'salary',  'Зарплата'
-        RENT    = 'rent',    'Аренда'
-        UTILITY = 'utility', 'Коммунальные'
-        SUPPLY  = 'supply',  'Расходники'
-        OTHER   = 'other',   'Другое'
+        SALARY       = 'salary',       'Зарплата'
+        RENT         = 'rent',         'Аренда'
+        UTILITY      = 'utility',      'Коммунальные'
+        SUPPLY       = 'supply',       'Расходники'
+        MARKETING    = 'marketing',    'Маркетинг и реклама'
+        EQUIPMENT    = 'equipment',    'Оборудование'
+        SOFTWARE     = 'software',     'ПО и сервисы'
+        TRAINING     = 'training',     'Обучение сотрудников'
+        TRANSPORT    = 'transport',    'Транспортные расходы'
+        FOOD         = 'food',         'Питание'
+        MAINTENANCE  = 'maintenance',  'Техническое обслуживание'
+        TAXES        = 'taxes',        'Налоги и сборы'
+        BOOKS        = 'books',        'Учебные материалы и книги'
+        OTHER        = 'other',        'Другое'
 
     id          = models.UUIDField(primary_key=True, default=uuid.uuid4)
     category    = models.CharField(max_length=20, choices=Category.choices)
@@ -146,3 +155,50 @@ class Expense(models.Model):
     expense_date = models.DateField()
     created_by  = models.ForeignKey(User, on_delete=models.PROTECT)
     created_at  = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Расход'
+        verbose_name_plural = 'Расходы'
+        ordering = ['-expense_date']
+
+    def __str__(self):
+        return f"{self.get_category_display()}: {self.amount} сом | {self.expense_date}"
+
+
+class Income(models.Model):
+    """
+    Модель для учёта прочих доходов (не от оплаты обучения).
+    Включая продажу книг, учебных материалов и т.д.
+    """
+    class Type(models.TextChoices):
+        BOOK_SALE       = 'book_sale',       'Продажа книг'
+        MATERIAL_SALE   = 'material_sale',   'Продажа материалов'
+        INDIVIDUAL_CONSULTATION = 'individual_consultation', 'Индивидуальная консультация'
+        CORPORATE_TRAINING = 'corporate_training', 'Корпоративное обучение'
+        DONATION        = 'donation',        'Пожертвование'
+        REFUND          = 'refund',          'Возврат (отмена расхода)'
+        OTHER           = 'other',           'Другое'
+
+    id           = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    type         = models.CharField(max_length=30, choices=Type.choices)
+    amount       = models.PositiveIntegerField()
+    description  = models.TextField(blank=True)
+    income_date  = models.DateField()
+    student      = models.ForeignKey(
+        Student, 
+        on_delete=models.PROTECT, 
+        null=True, 
+        blank=True,
+        related_name='other_incomes',
+        help_text='Опционально: если доход связан со студентом'
+    )
+    created_by   = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at   = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Доход'
+        verbose_name_plural = 'Доходы'
+        ordering = ['-income_date']
+
+    def __str__(self):
+        return f"{self.get_type_display()}: {self.amount} сом | {self.income_date}"

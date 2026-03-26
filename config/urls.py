@@ -11,6 +11,7 @@ urlpatterns = [
     path('api/groups/', include('groups.urls', namespace='groups')),
     path('api/people/', include('people.urls', namespace='people')),
     path('api/audit/', include('audit.urls', namespace='audit')),
+    path('api/statistics/', include('dashboards.urls', namespace='dashboards')),
 
     # API Schema
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
