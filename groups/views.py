@@ -19,10 +19,12 @@ from groups.serializers import (
     ScheduleListSerializer, ScheduleCreateSerializer,
     ScheduleDetailSerializer, ScheduleUpdateSerializer,
     GeneralStatisticsSerializer, StudentsStatisticsSerializer,
-    GroupsStatisticsSerializer, MentorsStatisticsSerializer
+    GroupsStatisticsSerializer, MentorsStatisticsSerializer,
+    GroupInvoiceCreateSerializer
 )
 from accounts.models import User
 from people.models import Student, Mentor
+from finance.models import Invoice
 
 
 class StandardPagination(PageNumberPagination):
@@ -496,6 +498,111 @@ class EnrollmentTransferView(APIView):
         enrollment.save()
 
         return Response(EnrollmentDetailSerializer(new_enrollment).data)
+
+
+@extend_schema(
+    tags=['groups'],
+    summary='Массовое создание счетов группе',
+    description='Создание ежемесячных счетов всем активным студентам в группе. '
+                'Цена берётся из custom_price зачисления (если есть) или из default_price группы/курса.',
+    request=GroupInvoiceCreateSerializer,
+    responses={
+        201: OpenApiTypes.OBJECT,
+        400: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT
+    },
+    examples=[
+        OpenApiExample(
+            'Создание счетов на март',
+            value={
+                'period_start': '2024-03-01',
+                'period_end': '2024-03-31',
+                'due_date': '2024-03-10',
+                'note': 'Оплата за март 2024'
+            },
+            status_codes=[201]
+        )
+    ]
+)
+class GroupInvoiceCreateView(APIView):
+    """Массовое создание счетов всем активным студентам группы"""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, id):
+        try:
+            group = Group.objects.get(id=id)
+        except Group.DoesNotExist:
+            return Response(
+                {'detail': 'Группа не найдена'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = GroupInvoiceCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        period_start = serializer.validated_data['period_start']
+        period_end = serializer.validated_data['period_end']
+        due_date = serializer.validated_data['due_date']
+        note = serializer.validated_data.get('note', '')
+
+        # Получаем только активные зачисления
+        active_enrollments = Enrollment.objects.filter(
+            group=group,
+            status=Enrollment.Status.ACTIVE
+        ).select_related('student')
+
+        if not active_enrollments.exists():
+            return Response(
+                {'detail': 'В группе нет активных студентов'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        created_invoices = []
+        skipped_count = 0
+
+        for enrollment in active_enrollments:
+            # Определяем цену: custom_price → group.default_price → course.default_price
+            amount = (
+                enrollment.custom_price
+                or group.default_price
+                or group.course.default_price
+            )
+
+            # Проверяем, нет ли уже счёта на этот период
+            existing_invoice = Invoice.objects.filter(
+                enrollment=enrollment,
+                period_start=period_start,
+                period_end=period_end,
+                is_cancelled=False
+            ).exists()
+
+            if existing_invoice:
+                skipped_count += 1
+                continue
+
+            # Создаём счёт
+            invoice = Invoice.objects.create(
+                enrollment=enrollment,
+                student=enrollment.student,
+                type=Invoice.Type.MONTHLY,
+                amount=amount,
+                period_start=period_start,
+                period_end=period_end,
+                due_date=due_date,
+                note=note,
+                created_by=request.user
+            )
+            created_invoices.append({
+                'id': str(invoice.id),
+                'student': f"{enrollment.student.last_name} {enrollment.student.first_name}",
+                'amount': amount
+            })
+
+        return Response({
+            'created_count': len(created_invoices),
+            'skipped_count': skipped_count,
+            'invoices': created_invoices
+        }, status=status.HTTP_201_CREATED)
 
 
 # ==================== SCHEDULE VIEWS ====================

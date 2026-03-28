@@ -151,6 +151,289 @@ def payment(invoice, student, user_manager):
     )
 
 
+# ==================== GROUP INVOICE CREATION TESTS ====================
+
+@pytest.mark.django_db
+class TestGroupInvoiceCreateView:
+    """Тесты для массового создания счетов группе"""
+
+    def test_create_invoices_for_group(self, auth_client, group, student, user_manager):
+        """Массовое создание счетов группе"""
+        client, user = auth_client
+        
+        # Создаём зачисление
+        enrollment = Enrollment.objects.create(
+            student=student,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+            'note': 'Оплата за месяц'
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data['created_count'] == 1
+        assert response.data['skipped_count'] == 0
+        assert len(response.data['invoices']) == 1
+        
+        # Проверяем что счёт создан
+        invoice = Invoice.objects.get(id=response.data['invoices'][0]['id'])
+        assert invoice.student == student
+        assert invoice.enrollment == enrollment
+        assert invoice.amount == group.course.default_price  # 5000
+        assert invoice.type == Invoice.Type.MONTHLY
+        
+    def test_create_invoices_with_custom_price(self, auth_client, group, student, user_manager):
+        """Создание счетов с кастомной ценой у зачисления"""
+        client, user = auth_client
+        
+        # Создаём зачисление с кастомной ценой
+        enrollment = Enrollment.objects.create(
+            student=student,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            custom_price=4500,  # Кастомная цена
+            created_by=user_manager
+        )
+        
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_201_CREATED
+        invoice = Invoice.objects.get(id=response.data['invoices'][0]['id'])
+        assert invoice.amount == 4500  # Должна взяться кастомная цена
+        
+    def test_create_invoices_multiple_students(self, auth_client, group, student, user_manager):
+        """Создание счетов нескольким студентам"""
+        client, user = auth_client
+        
+        # Создаём зачисление для student из фикстуры
+        Enrollment.objects.create(
+            student=student,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        
+        # Создаём ещё 2 студентов с зачислениями
+        student1 = Student.objects.create(
+            last_name='Петров',
+            first_name='Петр',
+            phone='+996555111222',
+            birth_date=date(2001, 6, 15),
+            created_by=user_manager
+        )
+        student2 = Student.objects.create(
+            last_name='Сидоров',
+            first_name='Сидор',
+            phone='+996555333444',
+            birth_date=date(2002, 7, 20),
+            created_by=user_manager
+        )
+        
+        Enrollment.objects.create(
+            student=student1,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        Enrollment.objects.create(
+            student=student2,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data['created_count'] == 3  # student + student1 + student2
+        assert len(response.data['invoices']) == 3
+        
+    def test_create_invoices_skip_inactive_students(self, auth_client, group, student, user_manager):
+        """Пропуск неактивных студентов"""
+        client, user = auth_client
+        
+        # Создаём активное и замороженное зачисления
+        Enrollment.objects.create(
+            student=student,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        
+        student2 = Student.objects.create(
+            last_name='Петров',
+            first_name='Петр',
+            phone='+996555111222',
+            birth_date=date(2001, 6, 15),
+            created_by=user_manager
+        )
+        Enrollment.objects.create(
+            student=student2,
+            group=group,
+            status=Enrollment.Status.FROZEN,  # Заморожен
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data['created_count'] == 1  # Только активный
+        
+    def test_create_invoices_skip_existing(self, auth_client, group, student, user_manager):
+        """Пропуск уже существующих счетов на тот же период"""
+        client, user = auth_client
+        
+        enrollment = Enrollment.objects.create(
+            student=student,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        
+        # Создаём существующий счёт
+        Invoice.objects.create(
+            enrollment=enrollment,
+            student=student,
+            type=Invoice.Type.MONTHLY,
+            amount=5000,
+            period_start=date.today(),
+            period_end=date.today() + timedelta(days=30),
+            due_date=date.today() + timedelta(days=10),
+            created_by=user_manager
+        )
+        
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data['created_count'] == 0
+        assert response.data['skipped_count'] == 1
+        
+    def test_create_invoices_no_active_students(self, auth_client, group):
+        """Попытка создания счетов для группы без активных студентов"""
+        client, user = auth_client
+        
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'В группе нет активных студентов' in str(response.data)
+        
+    def test_create_invoices_group_not_found(self, auth_client):
+        """Попытка создания счетов для несуществующей группы"""
+        client, user = auth_client
+        
+        import uuid
+        fake_id = uuid.uuid4()
+        url = reverse('groups:group-create-invoices', kwargs={'id': fake_id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        
+    def test_create_invoices_invalid_dates(self, auth_client, group, student, user_manager):
+        """Попытка создания счетов с невалидными датами"""
+        client, user = auth_client
+        
+        Enrollment.objects.create(
+            student=student,
+            group=group,
+            status=Enrollment.Status.ACTIVE,
+            enrolled_at=date.today(),
+            created_by=user_manager
+        )
+        
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        # period_end раньше period_start
+        data = {
+            'period_start': str(date.today() + timedelta(days=30)),
+            'period_end': str(date.today()),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'period_start' in response.data
+        
+    def test_create_invoices_unauthenticated(self, api_client, group):
+        """Попытка создания счетов неавторизованным пользователем"""
+        url = reverse('groups:group-create-invoices', kwargs={'id': group.id})
+        
+        data = {
+            'period_start': str(date.today()),
+            'period_end': str(date.today() + timedelta(days=30)),
+            'due_date': str(date.today() + timedelta(days=10)),
+        }
+        
+        response = api_client.post(url, data, format='json')
+        
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
 # ==================== GROUP TESTS ====================
 
 @pytest.mark.django_db

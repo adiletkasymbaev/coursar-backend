@@ -150,11 +150,11 @@ class OwnerFinancialStatsView(APIView):
         # Дебиторская задолженность
         all_invoices = Invoice.objects.filter(is_cancelled=False)
         accounts_receivable = sum(inv.remaining for inv in all_invoices)
-        
-        # Просроченная задолженность
+
+        # Просроченная задолженность (все просроченные счета на текущий момент)
         overdue_invoices = [
-            inv for inv in all_invoices 
-            if inv.status == 'overdue' and inv.due_date < date_to
+            inv for inv in all_invoices
+            if inv.status == 'overdue'
         ]
         overdue_receivable = sum(inv.remaining for inv in overdue_invoices)
         
@@ -262,16 +262,20 @@ class OwnerBusinessMetricsView(APIView):
         courses_by_students = Course.objects.annotate(
             student_count=Count('group__enrollments', filter=Q(group__enrollments__status__in=[Enrollment.Status.ACTIVE, Enrollment.Status.FROZEN]))
         ).order_by('-student_count')[:5]
-        
+
         top_courses_by_students = [
             {'id': str(c.id), 'name': c.name, 'student_count': c.student_count}
             for c in courses_by_students
         ]
-        
+
+        # Выручка по курсам - сумма реальных платежей (не счетов)
         courses_by_revenue = Course.objects.annotate(
-            revenue=Sum('group__enrollments__invoices__amount', filter=Q(group__enrollments__invoices__is_cancelled=False))
+            revenue=Sum('group__enrollments__invoices__payments__amount', 
+                       filter=Q(group__enrollments__invoices__payments__cancellation_status=Payment.CancellationStatus.NONE,
+                               group__enrollments__invoices__payments__paid_at__gte=date_from,
+                               group__enrollments__invoices__payments__paid_at__lte=date_to))
         ).order_by('-revenue')[:5]
-        
+
         top_courses_by_revenue = [
             {'id': str(c.id), 'name': c.name, 'revenue': c.revenue or 0}
             for c in courses_by_revenue

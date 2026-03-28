@@ -197,10 +197,10 @@ class Enrollment(models.Model):
             cancellation_status=Payment.CancellationStatus.NONE
         ).aggregate(total=Sum('amount'))['total'] or 0
 
-        # Все просроченные счета
+        # Все просроченные счета (дедлайн прошёл и есть остаток)
         overdue_invoices = [
             inv for inv in invoices_qs
-            if inv.status in ['overdue', 'partial'] and inv.due_date < date.today()
+            if inv.status == 'overdue'
         ]
         overdue_invoices.sort(key=lambda x: x.due_date)
 

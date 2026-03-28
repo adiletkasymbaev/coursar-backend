@@ -657,3 +657,44 @@ class MentorsStatisticsSerializer(serializers.Serializer):
     active = serializers.IntegerField()
     mentors = MentorStatItemSerializer(many=True)
     without_groups = MentorWithoutGroupsSerializer(many=True)
+
+
+# ==================== INVOICE CREATION SERIALIZERS ====================
+
+class GroupInvoiceCreateSerializer(serializers.Serializer):
+    """Сериализатор для массового создания счетов группе"""
+    period_start = serializers.DateField(
+        required=True,
+        help_text="Начало периода оплаты (например, 2024-03-01)"
+    )
+    period_end = serializers.DateField(
+        required=True,
+        help_text="Конец периода оплаты (например, 2024-03-31)"
+    )
+    due_date = serializers.DateField(
+        required=True,
+        help_text="Дедлайн оплаты (например, 2024-03-10)"
+    )
+    note = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='',
+        help_text="Комментарий к счёту (опционально)"
+    )
+
+    def validate(self, attrs):
+        period_start = attrs.get('period_start')
+        period_end = attrs.get('period_end')
+        due_date = attrs.get('due_date')
+
+        # Проверка дат
+        if period_start >= period_end:
+            raise serializers.ValidationError({
+                'period_start': 'Дата начала должна быть раньше даты окончания'
+            })
+        if due_date < period_start:
+            raise serializers.ValidationError({
+                'due_date': 'Дата дедлайна должна быть после даты начала периода'
+            })
+
+        return attrs

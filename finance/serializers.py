@@ -42,13 +42,15 @@ class InvoiceListSerializer(serializers.ModelSerializer):
     remaining = serializers.DecimalField(read_only=True, max_digits=10, decimal_places=2)
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
     overdue_days = serializers.IntegerField(read_only=True, help_text="Дней просрочки")
+    period_month = serializers.CharField(read_only=True, help_text="Период счёта (YYYY-MM)")
+    period_month_display = serializers.CharField(read_only=True, help_text="Период счёта (Март 2024)")
 
     class Meta:
         model = Invoice
         fields = [
             'id', 'enrollment_id', 'student', 'type', 'type_display',
             'amount', 'paid_amount', 'remaining', 'status',
-            'period_start', 'period_end', 'due_date',
+            'period_start', 'period_end', 'due_date', 'period_month', 'period_month_display',
             'is_cancelled', 'created_by_name', 'created_at', 'overdue_days'
         ]
         read_only_fields = fields
@@ -58,12 +60,17 @@ class InvoiceCreateSerializer(serializers.ModelSerializer):
     """Сериализатор для создания счёта"""
     student_id = serializers.UUIDField(write_only=True)
     enrollment_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
+    period_month = serializers.CharField(
+        required=False, 
+        allow_blank=True,
+        help_text="Период счёта в формате YYYY-MM (например, 2024-03). Заполняется автоматически если не указан."
+    )
 
     class Meta:
         model = Invoice
         fields = [
             'id', 'enrollment_id', 'student_id', 'type',
-            'amount', 'period_start', 'period_end', 'due_date', 'note'
+            'amount', 'period_start', 'period_end', 'due_date', 'note', 'period_month'
         ]
 
     def validate(self, attrs):
@@ -106,6 +113,15 @@ class InvoiceCreateSerializer(serializers.ModelSerializer):
                 'due_date': 'Дата оплаты должна быть после даты начала периода'
             })
 
+        # Валидация period_month если указан
+        period_month = attrs.get('period_month', '')
+        if period_month:
+            import re
+            if not re.match(r'^\d{4}-\d{2}$', period_month):
+                raise serializers.ValidationError({
+                    'period_month': 'Период должен быть в формате YYYY-MM (например, 2024-03)'
+                })
+
         attrs['student'] = student
         attrs['enrollment'] = enrollment
         attrs.pop('student_id', None)
@@ -129,14 +145,16 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
     payments_count = serializers.SerializerMethodField()
     overdue_days = serializers.IntegerField(read_only=True, help_text="Дней просрочки")
+    period_month = serializers.CharField(read_only=True)
+    period_month_display = serializers.CharField(read_only=True)
 
     class Meta:
         model = Invoice
         fields = [
             'id', 'enrollment', 'student', 'type', 'type_display',
             'amount', 'paid_amount', 'remaining', 'status',
-            'period_start', 'period_end', 'due_date', 'note',
-            'is_cancelled', 'cancelled_at', 'cancellation_note',
+            'period_start', 'period_end', 'due_date', 'period_month', 'period_month_display',
+            'note', 'is_cancelled', 'cancelled_at', 'cancellation_note',
             'created_by_name', 'created_at', 'payments_count', 'overdue_days'
         ]
         read_only_fields = fields
@@ -170,11 +188,12 @@ class PaymentListSerializer(serializers.ModelSerializer):
     invoice_id = serializers.UUIDField(source='invoice.id', read_only=True)
     accepted_by_name = serializers.CharField(source='accepted_by.get_full_name', read_only=True)
     cancellation_status_display = serializers.CharField(source='get_cancellation_status_display', read_only=True)
+    note = serializers.CharField(read_only=True)
 
     class Meta:
         model = Payment
         fields = [
-            'id', 'invoice_id', 'student', 'amount', 'paid_at',
+            'id', 'invoice_id', 'student', 'amount', 'paid_at', 'note',
             'accepted_by_name', 'cancellation_status', 'cancellation_status_display',
             'created_at'
         ]
@@ -185,11 +204,16 @@ class PaymentCreateSerializer(serializers.ModelSerializer):
     """Сериализатор для создания платежа"""
     invoice_id = serializers.UUIDField(write_only=True)
     student_id = serializers.UUIDField(write_only=True)
+    note = serializers.CharField(
+        required=False, 
+        allow_blank=True,
+        help_text="Комментарий к платежу (например, 'наличные', 'перевод на карту')"
+    )
 
     class Meta:
         model = Payment
         fields = [
-            'id', 'invoice_id', 'student_id', 'amount', 'paid_at'
+            'id', 'invoice_id', 'student_id', 'amount', 'paid_at', 'note'
         ]
 
     def validate(self, attrs):
@@ -245,11 +269,12 @@ class PaymentDetailSerializer(serializers.ModelSerializer):
     cancelled_by_name = serializers.CharField(
         source='cancelled_by.get_full_name', read_only=True, allow_null=True
     )
+    note = serializers.CharField(read_only=True)
 
     class Meta:
         model = Payment
         fields = [
-            'id', 'invoice_id', 'student', 'amount', 'paid_at',
+            'id', 'invoice_id', 'student', 'amount', 'paid_at', 'note',
             'accepted_by_name', 'created_at',
             'cancellation_status', 'cancellation_status_display',
             'cancellation_note', 'cancellation_requested_by_name',
@@ -305,6 +330,25 @@ class ExpenseDetailSerializer(serializers.ModelSerializer):
             'description', 'expense_date', 'created_by_name', 'created_at'
         ]
         read_only_fields = fields
+
+
+class ExpenseUpdateSerializer(serializers.ModelSerializer):
+    """Сериализатор для обновления расхода"""
+    category_display = serializers.CharField(source='get_category_display', read_only=True)
+    created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
+
+    class Meta:
+        model = Expense
+        fields = [
+            'id', 'category', 'category_display', 'amount',
+            'description', 'expense_date', 'created_by_name', 'created_at'
+        ]
+        read_only_fields = ['id', 'created_by_name', 'created_at']
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Сумма расхода должна быть больше 0")
+        return value
 
 
 # ==================== INCOME SERIALIZERS ====================
@@ -375,6 +419,26 @@ class IncomeDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class IncomeUpdateSerializer(serializers.ModelSerializer):
+    """Сериализатор для обновления дохода"""
+    type_display = serializers.CharField(source='get_type_display', read_only=True)
+    created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
+
+    class Meta:
+        model = Income
+        fields = [
+            'id', 'type', 'type_display', 'amount',
+            'description', 'income_date', 'student',
+            'created_by_name', 'created_at'
+        ]
+        read_only_fields = ['id', 'created_by_name', 'created_at']
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Сумма дохода должна быть больше 0")
+        return value
+
+
 # ==================== FINANCE STATS SERIALIZERS ====================
 
 class FinanceStatsSerializer(serializers.Serializer):
@@ -384,7 +448,27 @@ class FinanceStatsSerializer(serializers.Serializer):
     total_paid = serializers.DecimalField(max_digits=12, decimal_places=2)
     total_remaining = serializers.DecimalField(max_digits=12, decimal_places=2)
     total_expenses = serializers.DecimalField(max_digits=12, decimal_places=2)
+    expenses_by_category = serializers.DictField(
+        child=serializers.DecimalField(max_digits=12, decimal_places=2),
+        help_text="Расходы по категориям (salary, rent, utility...)"
+    )
     total_income = serializers.DecimalField(max_digits=12, decimal_places=2)
+    incomes_by_type = serializers.DictField(
+        child=serializers.DecimalField(max_digits=12, decimal_places=2),
+        help_text="Доходы по типам (book_sale, consultation, donation...)"
+    )
     net_profit = serializers.DecimalField(max_digits=12, decimal_places=2)
     overdue_invoices = serializers.IntegerField()
     overdue_amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    # Метрики эффективности
+    payment_rate = serializers.DecimalField(
+        max_digits=6, decimal_places=2,
+        help_text="Процент оплаты счетов (%)"
+    )
+    average_check = serializers.DecimalField(
+        max_digits=12, decimal_places=2,
+        help_text="Средний чек (сумма платежа)"
+    )
+    avg_overdue_days = serializers.IntegerField(
+        help_text="Среднее количество дней просрочки"
+    )

@@ -26,6 +26,8 @@ class Invoice(models.Model):
                                      related_name='invoices')
     type              = models.CharField(max_length=20, choices=Type.choices)
     amount            = models.PositiveIntegerField()
+    period_month      = models.CharField(max_length=7, blank=True, 
+                                     help_text='Период счёта (например, 2024-03). Заполняется автоматически для monthly.')
     period_start      = models.DateField()
     period_end        = models.DateField()
     due_date          = models.DateField()
@@ -39,12 +41,40 @@ class Invoice(models.Model):
                                         related_name='cancelled_invoices')
     cancellation_note = models.TextField(blank=True)
 
+    def save(self, *args, **kwargs):
+        """
+        Автоматически заполняет period_month для ежемесячных счетов.
+        """
+        if self.type == self.Type.MONTHLY and not self.period_month:
+            # Формат YYYY-MM из period_start
+            self.period_month = self.period_start.strftime('%Y-%m')
+        super().save(*args, **kwargs)
+
     @property
     def paid_amount(self):
         result = self.payments.filter(
             cancellation_status=Payment.CancellationStatus.NONE
         ).aggregate(total=Sum('amount'))['total']
         return result or 0
+
+    @property
+    def period_month_display(self):
+        """
+        Возвращает название месяца в формате "Март 2024".
+        """
+        if not self.period_month:
+            return ''
+        
+        try:
+            year, month = map(int, self.period_month.split('-'))
+            month_names = {
+                1: 'Январь', 2: 'Февраль', 3: 'Март', 4: 'Апрель',
+                5: 'Май', 6: 'Июнь', 7: 'Июль', 8: 'Август',
+                9: 'Сентябрь', 10: 'Октябрь', 11: 'Ноябрь', 12: 'Декабрь'
+            }
+            return f'{month_names.get(month, "")} {year}'
+        except (ValueError, IndexError):
+            return self.period_month
 
     @property
     def remaining(self):
@@ -60,10 +90,15 @@ class Invoice(models.Model):
         paid = self.paid_amount
         if paid >= self.amount:
             return 'closed'
-        if paid == 0 and self.due_date < date.today():
+        
+        # Счёт просрочен, если дедлайн прошёл и есть остаток
+        if self.due_date < date.today() and self.remaining > 0:
             return 'overdue'
+        
+        # Частичная оплата (дедлайн не прошёл)
         if paid > 0:
             return 'partial'
+        
         return 'pending'
 
     @property
@@ -76,13 +111,14 @@ class Invoice(models.Model):
 
         if self.is_cancelled:
             return 0
-        
-        if self.status not in ['overdue', 'partial']:
+
+        # Счёт просрочен, если дедлайн прошёл и есть остаток
+        if self.remaining <= 0:
             return 0
-        
+
         if self.due_date >= date.today():
             return 0
-        
+
         return (date.today() - self.due_date).days
 
     def __str__(self):
@@ -117,6 +153,7 @@ class Payment(models.Model):
                                     related_name='payments')
     amount      = models.PositiveIntegerField()
     paid_at     = models.DateField()
+    note        = models.TextField(blank=True, help_text='Комментарий к платежу (например, "наличные", "перевод на карту")')
     accepted_by = models.ForeignKey(User, on_delete=models.PROTECT,
                                     related_name='accepted_payments')
     created_at  = models.DateTimeField(auto_now_add=True)

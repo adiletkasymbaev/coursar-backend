@@ -61,7 +61,7 @@ class Student(models.Model):
 
             # Собираем просроченные счета
             for inv in invoices_qs:
-                if inv.status in ['overdue', 'partial'] and inv.due_date < date.today():
+                if inv.status == 'overdue':
                     all_overdue_invoices.append(inv)
 
         all_overdue_invoices.sort(key=lambda x: x.due_date)

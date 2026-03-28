@@ -2,7 +2,7 @@ from django.urls import path
 from groups.views import (
     # Group
     GroupListView, GroupCreateView, GroupDetailView,
-    GroupUpdateView, GroupDeleteView,
+    GroupUpdateView, GroupDeleteView, GroupInvoiceCreateView,
     # Enrollment
     EnrollmentListView, EnrollmentCreateView, EnrollmentDetailView,
     EnrollmentUpdateView, EnrollmentExitView, EnrollmentFreezeView,
@@ -24,6 +24,7 @@ urlpatterns = [
     path('groups/<uuid:id>/', GroupDetailView.as_view(), name='group-detail'),
     path('groups/<uuid:id>/update/', GroupUpdateView.as_view(), name='group-update'),
     path('groups/<uuid:id>/delete/', GroupDeleteView.as_view(), name='group-delete'),
+    path('groups/<uuid:id>/create-invoices/', GroupInvoiceCreateView.as_view(), name='group-create-invoices'),
 
     # Enrollments
     path('enrollments/', EnrollmentListView.as_view(), name='enrollment-list'),
