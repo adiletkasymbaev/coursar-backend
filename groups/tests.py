@@ -644,7 +644,6 @@ class TestEnrollmentCreateView:
             'student_id': str(student.id),
             'group_id': str(group.id),
             'custom_price': 4500,
-            'first_month_price': 4000,
             'contract_status': 'pending'
         }
 
@@ -652,17 +651,17 @@ class TestEnrollmentCreateView:
 
         assert response.status_code == status.HTTP_201_CREATED
         assert Enrollment.objects.filter(id=response.data['id']).exists()
-        
+
         enrollment = Enrollment.objects.get(id=response.data['id'])
         assert enrollment.custom_price == 4500
-        assert enrollment.first_month_price == 4000
+        assert enrollment.locked_price == 4500
+        assert enrollment.effective_price == 4500
 
     def test_create_enrollment_auto_price_from_course(self, auth_client, student, group, course):
         """Создание зачисления с авто-ценой из курса"""
         client, user = auth_client
         url = reverse('groups:enrollment-create')
 
-        # Не указываем custom_price и first_month_price
         data = {
             'student_id': str(student.id),
             'group_id': str(group.id),
@@ -672,18 +671,21 @@ class TestEnrollmentCreateView:
 
         assert response.status_code == status.HTTP_201_CREATED
         assert Enrollment.objects.filter(id=response.data['id']).exists()
-        
+
         enrollment = Enrollment.objects.get(id=response.data['id'])
-        # Цена должна взяться из курса
-        assert enrollment.custom_price == course.default_price
-        assert enrollment.first_month_price == course.default_price
+        # custom_price не указан менеджером = None
+        assert enrollment.custom_price is None
+        # locked_price зафиксирован из курса
+        assert enrollment.locked_price == course.default_price
+        # effective_price = locked_price
+        assert enrollment.effective_price == course.default_price
 
     def test_create_enrollment_auto_price_with_group_price(self, auth_client, student, group, course):
         """Создание зачисления с ценой из группы (если есть)"""
         # Устанавливаем цену в группе
         group.default_price = 5500
         group.save()
-        
+
         client, user = auth_client
         url = reverse('groups:enrollment-create')
 
@@ -695,12 +697,15 @@ class TestEnrollmentCreateView:
         response = client.post(url, data, format='json')
 
         assert response.status_code == status.HTTP_201_CREATED
-        # Цена должна взяться из курса (custom_price = course.default_price)
         enrollment = Enrollment.objects.get(id=response.data['id'])
-        assert enrollment.custom_price == course.default_price
+        # custom_price не указан менеджером = None
+        assert enrollment.custom_price is None
+        # locked_price зафиксирован из группы (group > course)
+        assert enrollment.locked_price == group.default_price
+        assert enrollment.effective_price == group.default_price
 
     def test_create_enrollment_only_custom_price(self, auth_client, student, group, course):
-        """Создание зачисления только с custom_price (first_month_price авто)"""
+        """Создание зачисления только с custom_price"""
         client, user = auth_client
         url = reverse('groups:enrollment-create')
 
@@ -708,7 +713,6 @@ class TestEnrollmentCreateView:
             'student_id': str(student.id),
             'group_id': str(group.id),
             'custom_price': 4000
-            # first_month_price не указан
         }
 
         response = client.post(url, data, format='json')
@@ -716,8 +720,48 @@ class TestEnrollmentCreateView:
         assert response.status_code == status.HTTP_201_CREATED
         enrollment = Enrollment.objects.get(id=response.data['id'])
         assert enrollment.custom_price == 4000
-        # first_month_price должен взяться из custom_price
-        assert enrollment.first_month_price == 4000
+        assert enrollment.locked_price == 4000  # locked_price = custom_price
+        assert enrollment.effective_price == 4000
+
+    def test_create_enrollment_locked_price(self, auth_client, student, group, course):
+        """locked_price фиксируется и используется как fallback"""
+        # Устанавливаем цену в группе
+        group.default_price = 5500
+        group.save()
+
+        client, user = auth_client
+        url = reverse('groups:enrollment-create')
+
+        data = {
+            'student_id': str(student.id),
+            'group_id': str(group.id),
+        }
+
+        response = client.post(url, data, format='json')
+
+        assert response.status_code == status.HTTP_201_CREATED
+        enrollment = Enrollment.objects.get(id=response.data['id'])
+        # custom_price не указан
+        assert enrollment.custom_price is None
+        # locked_price зафиксирован из группы
+        assert enrollment.locked_price == group.default_price  # 5500
+        assert enrollment.effective_price == group.default_price  # 5500
+
+        # Теперь изменим цену группы — effective_price должна измениться
+        group.default_price = 9999
+        group.save()
+
+        enrollment.refresh_from_db()
+        assert enrollment.effective_price == 9999  # group > locked
+        assert enrollment.locked_price == 5500  # locked не меняется
+
+        # Если у группы удалить цену — используется locked_price
+        group.default_price = None
+        group.save()
+
+        enrollment.refresh_from_db()
+        assert enrollment.effective_price == 5500  # locked_price как fallback
+        assert enrollment.locked_price == 5500
 
     def test_create_enrollment_duplicate(self, auth_client, enrollment):
         """Попытка создания дублирующегося зачисления"""

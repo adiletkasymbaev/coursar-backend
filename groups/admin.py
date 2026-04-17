@@ -63,7 +63,7 @@ class EnrollmentAdmin(admin.ModelAdmin):
             'fields': ('student', 'group', 'status', 'contract_status')
         }),
         (_('Финансы'), {
-            'fields': ('custom_price', 'first_month_price'),
+            'fields': ('custom_price',),
             'classes': ('collapse',)
         }),
         (_('Даты'), {

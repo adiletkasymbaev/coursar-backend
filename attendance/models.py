@@ -47,3 +47,115 @@ class Attendance(models.Model):
         from django.core.exceptions import ValidationError
         if self.enrollment is None and self.status != self.Status.TRIAL:
             raise ValidationError("enrollment обязателен для не-пробных занятий")
+
+
+# ==================== MENTOR ATTENDANCE ====================
+
+class MentorAttendance(models.Model):
+    """
+    Посещения менторов (приход/уход из офиса).
+    Каждый день: одна запись = один приход + один уход.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    mentor = models.ForeignKey(
+        'people.Mentor', on_delete=models.PROTECT,
+        related_name='attendances'
+    )
+    visit_date = models.DateField()
+    check_in = models.DateTimeField(null=True, blank=True, help_text="Время прихода")
+    check_out = models.DateTimeField(null=True, blank=True, help_text="Время ухода")
+    # Устройство, с которого ментор отсканировал QR
+    device_fingerprint = models.CharField(max_length=500, blank=True)
+    # Модель устройства (например: iPhone 14, Samsung S23)
+    device_model = models.CharField(max_length=200, blank=True)
+    # Флаг: устройство сканирования отличается от устройства прихода
+    is_from_different_device = models.BooleanField(default=False)
+
+    # Отмена и архивация
+    is_archived = models.BooleanField(default=False, help_text="Скрыто в архив")
+    cancelled_by = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='cancelled_mentor_attendances',
+        help_text="Руководитель, отменивший посещение"
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancellation_note = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-visit_date', '-check_in']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['mentor', 'visit_date'],
+                name='unique_mentor_attendance_per_day'
+            ),
+        ]
+
+    def __str__(self):
+        parts = [f"{self.mentor.full_name}", str(self.visit_date)]
+        if self.check_in:
+            parts.append(f"in={self.check_in:%H:%M}")
+        if self.check_out:
+            parts.append(f"out={self.check_out:%H:%M}")
+        if self.is_archived:
+            parts.append("archived")
+        if self.cancelled_by:
+            parts.append("cancelled")
+        return " | ".join(parts)
+
+    @property
+    def work_duration_minutes(self):
+        """Длительность работы в минутах"""
+        if not self.check_in or not self.check_out:
+            return None
+        delta = self.check_out - self.check_in
+        return int(delta.total_seconds() / 60)
+
+    @property
+    def is_cancelled(self):
+        """Отменено ли посещение"""
+        return self.cancelled_by is not None
+
+    def get_device_model(self):
+        """Пытается извлечь модель устройства из user-agent"""
+        ua = self.device_fingerprint or ''
+        # Это хэш, поэтому модель устройства заполняется отдельно
+        return self.device_model or 'Не определено'
+
+
+class MentorQRToken(models.Model):
+    """
+    Одноразовые токены для QR-кодов посещений менторов.
+    Токен привязывается к ментору и устройству при первом сканировании.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    mentor = models.ForeignKey(
+        'people.Mentor', on_delete=models.CASCADE,
+        related_name='qr_tokens'
+    )
+    token = models.CharField(max_length=64, unique=True, db_index=True)
+    is_used = models.BooleanField(default=False)
+    used_at = models.DateTimeField(null=True, blank=True)
+    # Устройство, с которого впервые отсканирован
+    device_fingerprint = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(help_text="Срок действия токена")
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"QR {self.mentor.full_name} | used={self.is_used}"
+
+    @property
+    def is_expired(self):
+        from django.utils import timezone
+        return timezone.now() > self.expires_at
+
+    @property
+    def is_valid(self):
+        return not self.is_used and not self.is_expired

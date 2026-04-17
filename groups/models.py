@@ -149,7 +149,9 @@ class Enrollment(models.Model):
     group             = models.ForeignKey(Group, on_delete=models.PROTECT,
                                           related_name='enrollments')
     custom_price      = models.PositiveIntegerField(null=True, blank=True)
-    first_month_price = models.PositiveIntegerField(null=True, blank=True)
+    # Фиксированная цена на момент зачисления (не меняется задним числом)
+    locked_price      = models.PositiveIntegerField(null=True, blank=True,
+                                                       help_text="Цена на момент зачисления")
     status            = models.CharField(max_length=20, choices=Status.choices,
                                          default=Status.ACTIVE)
     enrolled_at       = models.DateField()
@@ -172,9 +174,17 @@ class Enrollment(models.Model):
 
     @property
     def effective_price(self):
-        """Каскадный приоритет тарифа"""
+        """
+        Каскадный приоритет тарифа.
+        1. custom_price — ручная цена менеджера
+        2. group.default_price — текущая цена группы
+        3. locked_price — зафиксированная авто-цена на момент зачисления
+           (используется если group.default_price изменён/удалён)
+        4. course.default_price — текущая цена курса
+        """
         return (self.custom_price
                 or self.group.default_price
+                or self.locked_price
                 or self.group.course.default_price)
 
     # ==================== ФИНАНСОВЫЕ МЕТОДЫ ====================

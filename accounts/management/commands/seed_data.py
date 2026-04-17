@@ -305,7 +305,6 @@ class Command(BaseCommand):
                         student=student,
                         group=group,
                         custom_price=custom_price,
-                        first_month_price=custom_price,
                         enrolled_at=group.started_at + timedelta(days=random.randint(0, 10)),
                         exited_at=group.ended_at - timedelta(days=random.randint(5, 20)),
                         status=Enrollment.Status.COMPLETED,
@@ -314,44 +313,42 @@ class Command(BaseCommand):
                         created_by=users['manager1'],
                     )
                     enrollments_count += 1
-            
+
             # Для RECRUITING групп - мало зачислений
             elif group.status == Group.Status.RECRUITING:
                 num_students = random.randint(1, 3)
                 group_students = random.sample(students, num_students)
-                
+
                 for student in group_students:
                     if Enrollment.objects.filter(student=student, group=group).exists():
                         continue
-                    
+
                     custom_price = group.course.default_price
                     enrollment = Enrollment.objects.create(
                         student=student,
                         group=group,
                         custom_price=custom_price,
-                        first_month_price=custom_price,
                         enrolled_at=now().date() - timedelta(days=random.randint(1, 5)),
                         status=Enrollment.Status.ACTIVE,
                         contract_status=Enrollment.ContractStatus.PENDING,
                         created_by=users['manager1'],
                     )
                     enrollments_count += 1
-            
+
             # Для CANCELLED групп - зачисления со статусом EXPELLED
             elif group.status == Group.Status.CANCELLED:
                 num_students = random.randint(3, 6)
                 group_students = random.sample(students, num_students)
-                
+
                 for student in group_students:
                     if Enrollment.objects.filter(student=student, group=group).exists():
                         continue
-                    
+
                     custom_price = group.course.default_price
                     enrollment = Enrollment.objects.create(
                         student=student,
                         group=group,
                         custom_price=custom_price,
-                        first_month_price=custom_price,
                         enrolled_at=group.started_at + timedelta(days=random.randint(0, 10)),
                         exited_at=group.ended_at,
                         status=Enrollment.Status.EXPELLED,
@@ -361,25 +358,24 @@ class Command(BaseCommand):
                         created_by=users['manager1'],
                     )
                     enrollments_count += 1
-            
+
             # Для ACTIVE групп - обычная логика
             else:
                 num_students = random.randint(5, min(group.max_students, 12))
                 group_students = random.sample(students, num_students)
-                
+
                 for student in group_students:
                     if Enrollment.objects.filter(student=student, group=group).exists():
                         continue
-                    
+
                     custom_price = group.course.default_price
                     if random.random() < 0.3:
                         custom_price = int(custom_price * random.uniform(0.8, 0.95))
-                    
+
                     enrollment = Enrollment.objects.create(
                         student=student,
                         group=group,
                         custom_price=custom_price,
-                        first_month_price=custom_price,
                         enrolled_at=group.started_at + timedelta(days=random.randint(0, 10)),
                         status=random.choice([
                             Enrollment.Status.ACTIVE,

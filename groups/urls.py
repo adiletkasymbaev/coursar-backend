@@ -9,7 +9,7 @@ from groups.views import (
     EnrollmentTransferView, EnrollmentFinancialStatsView,
     # Schedule
     ScheduleListView, ScheduleCreateView, ScheduleDetailView,
-    ScheduleUpdateView, GroupScheduleView,
+    ScheduleUpdateView, ScheduleDeleteView, GroupScheduleView,
     # Statistics
     StatisticsGeneralView, StatisticsStudentsView, StatisticsGroupsView,
     StatisticsMentorsView
@@ -41,6 +41,7 @@ urlpatterns = [
     path('schedules/create/', ScheduleCreateView.as_view(), name='schedule-create'),
     path('schedules/<uuid:id>/', ScheduleDetailView.as_view(), name='schedule-detail'),
     path('schedules/<uuid:id>/update/', ScheduleUpdateView.as_view(), name='schedule-update'),
+    path('schedules/<uuid:id>/delete/', ScheduleDeleteView.as_view(), name='schedule-delete'),
     path('groups/<uuid:group_id>/schedules/', GroupScheduleView.as_view(), name='group-schedule'),
 
     # Statistics

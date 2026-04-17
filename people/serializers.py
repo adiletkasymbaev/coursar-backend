@@ -1,3 +1,6 @@
+import re
+import secrets
+import string
 from rest_framework import serializers
 from people.models import Student, Mentor
 from accounts.models import User
@@ -28,6 +31,10 @@ class StudentListSerializer(serializers.ModelSerializer):
 
 class StudentCreateSerializer(serializers.ModelSerializer):
     """Сериализатор для создания студента"""
+    middle_name = serializers.CharField(required=False, allow_blank=True)
+    parent_phone = serializers.CharField(required=False, allow_blank=True)
+    birth_date = serializers.DateField(required=False, allow_null=True)
+
     class Meta:
         model = Student
         fields = [
@@ -86,6 +93,9 @@ class StudentUpdateSerializer(serializers.ModelSerializer):
     """Сериализатор для обновления студента"""
     full_name = serializers.SerializerMethodField()
     age = serializers.IntegerField(read_only=True)
+    middle_name = serializers.CharField(required=False, allow_blank=True)
+    parent_phone = serializers.CharField(required=False, allow_blank=True)
+    birth_date = serializers.DateField(required=False, allow_null=True)
 
     class Meta:
         model = Student
@@ -157,17 +167,108 @@ class MentorCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Специализации должны быть списком")
         return value
 
+    def validate_phone(self, value):
+        # Убираем все не-цифровые символы для проверки
+        digits = re.sub(r'\D', '', value)
+        if len(digits) < 7:
+            raise serializers.ValidationError("Телефон должен содержать минимум 7 цифр")
+        return value
+
+    def create(self, validated_data):
+        # Создаём ментора
+        mentor = super().create(validated_data)
+
+        # Генерируем учётные данные для ментора
+        self._create_mentor_user(mentor)
+
+        return mentor
+
+    def _create_mentor_user(self, mentor):
+        """Создаёт User для ментора с логином из ФИ и случайным паролем"""
+        # Генерируем логин из ФИ
+        full_name = mentor.full_name.strip()
+        parts = full_name.split()
+
+        if len(parts) >= 2:
+            # Фамилия + первая буква имени: ivanov_i
+            translit_map = {
+                'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd',
+                'е': 'e', 'ё': 'yo', 'ж': 'zh', 'з': 'z', 'и': 'i',
+                'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n',
+                'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't',
+                'у': 'u', 'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch',
+                'ш': 'sh', 'щ': 'shch', 'ъ': '', 'ы': 'y', 'ь': '',
+                'э': 'e', 'ю': 'yu', 'я': 'ya',
+            }
+
+            def transliterate(text):
+                return ''.join(translit_map.get(ch.lower(), ch) for ch in text)
+
+            last_name_part = transliterate(parts[0])
+            first_initial = transliterate(parts[1][0]) if len(parts[1]) > 0 else ''
+            base_username = f"{last_name_part}_{first_initial}".lower()
+        else:
+            # Если ФИ одно слово — транслитируем
+            base_username = ''.join(
+                'a' if ch.lower() in 'а' else ch.lower()
+                for ch in full_name
+            )[:20]
+
+        # Очищаем username от недопустимых символов
+        username = re.sub(r'[^a-zA-Z0-9_.@+-]', '', base_username)
+        if not username:
+            username = f"mentor_{mentor.id.hex[:8]}"
+
+        # Убеждаемся в уникальности
+        original_username = username
+        counter = 1
+        while User.objects.filter(username=username).exists():
+            username = f"{original_username}_{counter}"
+            counter += 1
+
+        # Генерируем случайный пароль
+        password = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(12))
+
+        # Создаём пользователя
+        user = User.objects.create_user(
+            username=username,
+            password=password,
+            first_name=parts[1] if len(parts) > 1 else '',
+            last_name=parts[0] if len(parts) > 0 else '',
+            role=User.Role.MENTOR,
+            mentor_profile=mentor
+        )
+
+        # Сохраняем сгенерированный пароль в поле phone comment
+        # (менеджер должен передать ментору логин/пароль)
+        # Возвращаем их в ответе через context
+        if not hasattr(self, '_generated_credentials'):
+            self._generated_credentials = {}
+        self._generated_credentials = {
+            'username': username,
+            'password': password
+        }
+
+        return mentor
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if hasattr(self, '_generated_credentials') and self._generated_credentials:
+            data['generated_credentials'] = self._generated_credentials
+        return data
+
 
 class MentorDetailSerializer(serializers.ModelSerializer):
     """Сериализатор для детальной информации о менторе"""
     groups_count = serializers.SerializerMethodField()
     groups = serializers.SerializerMethodField()
+    has_user_account = serializers.SerializerMethodField()
 
     class Meta:
         model = Mentor
         fields = [
             'id', 'full_name', 'phone', 'specializations',
-            'is_active', 'groups_count', 'groups'
+            'is_active', 'groups_count', 'groups', 'has_user_account'
         ]
         read_only_fields = fields
 
@@ -177,6 +278,9 @@ class MentorDetailSerializer(serializers.ModelSerializer):
     def get_groups(self, obj) -> list:
         groups = obj.group_set.all()[:5]  # Только первые 5 групп
         return [{'id': str(g.id), 'name': g.name} for g in groups]
+
+    def get_has_user_account(self, obj) -> bool:
+        return hasattr(obj, 'django_user') and obj.django_user is not None
 
 
 class MentorUpdateSerializer(serializers.ModelSerializer):

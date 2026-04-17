@@ -167,12 +167,8 @@ class Command(BaseCommand):
                 skipped_count += 1
                 continue
 
-            # Определяем сумму (из custom_price или default_price)
-            amount = (
-                enrollment.custom_price
-                or enrollment.group.default_price
-                or enrollment.group.course.default_price
-            )
+            # Используем effective_price зачисления
+            amount = enrollment.effective_price
 
             # Создаём счёт
             invoice = Invoice.objects.create(

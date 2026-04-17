@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.utils.timezone import now
-from attendance.models import Attendance
+from attendance.models import Attendance, MentorAttendance, MentorQRToken
 from groups.models import Group, Enrollment
 from people.models import Student
 
@@ -262,3 +262,195 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
             )
 
         return Attendance.objects.bulk_create(attendances)
+
+
+# ==================== MENTOR ATTENDANCE SERIALIZERS ====================
+
+class MentorShortForAttendanceSerializer(serializers.ModelSerializer):
+    """Краткий сериализатор ментора"""
+    class Meta:
+        model = __import__('people.models', fromlist=['Mentor']).Mentor
+        fields = ['id', 'full_name']
+        read_only_fields = fields
+
+
+class MentorAttendanceListSerializer(serializers.ModelSerializer):
+    """Сериализатор для списка посещений менторов"""
+    mentor = MentorShortForAttendanceSerializer(read_only=True)
+    mentor_id = serializers.UUIDField(write_only=True, required=False)
+    cancelled_by_name = serializers.CharField(source='cancelled_by.get_full_name', read_only=True, allow_null=True)
+    device_model_display = serializers.CharField(source='get_device_model', read_only=True)
+
+    class Meta:
+        model = MentorAttendance
+        fields = [
+            'id', 'mentor', 'mentor_id', 'visit_date',
+            'check_in', 'check_out', 'work_duration_minutes',
+            'device_fingerprint', 'device_model', 'device_model_display',
+            'is_from_different_device',
+            'is_archived', 'is_cancelled', 'cancelled_by_name', 'cancelled_at', 'cancellation_note',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'work_duration_minutes', 'created_at', 'updated_at', 'is_cancelled']
+
+
+class MentorAttendanceDetailSerializer(serializers.ModelSerializer):
+    """Детальный сериализатор посещения ментора"""
+    mentor = MentorShortForAttendanceSerializer(read_only=True)
+    cancelled_by_name = serializers.CharField(source='cancelled_by.get_full_name', read_only=True, allow_null=True)
+    device_model_display = serializers.CharField(source='get_device_model', read_only=True)
+
+    class Meta:
+        model = MentorAttendance
+        fields = [
+            'id', 'mentor', 'visit_date',
+            'check_in', 'check_out', 'work_duration_minutes',
+            'device_fingerprint', 'device_model', 'device_model_display',
+            'is_from_different_device',
+            'is_archived', 'is_cancelled', 'cancelled_by_name', 'cancelled_at', 'cancellation_note',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = fields
+
+
+# ==================== USER SERIALIZERS ====================
+
+class UserMentorProfileSerializer(serializers.ModelSerializer):
+    """Краткий сериализатор профиля ментора для пользователя"""
+    class Meta:
+        model = __import__('people.models', fromlist=['Mentor']).Mentor
+        fields = ['id', 'full_name', 'phone', 'is_active']
+        read_only_fields = fields
+
+
+class UserWithRoleSerializer(serializers.ModelSerializer):
+    """Сериализатор пользователя с ролью и профилем ментора"""
+    mentor_profile = UserMentorProfileSerializer(read_only=True, allow_null=True)
+    role_display = serializers.CharField(source='get_role_display', read_only=True)
+
+    class Meta:
+        model = __import__('accounts.models', fromlist=['User']).User
+        fields = [
+            'id', 'username', 'first_name', 'last_name', 'email',
+            'role', 'role_display', 'mentor_profile',
+            'date_joined', 'last_login', 'is_active'
+        ]
+        read_only_fields = fields
+
+
+class UserAttendanceSerializer(serializers.ModelSerializer):
+    """Сериализатор приходов/уходов пользователя через mentor_profile"""
+    mentor_name = serializers.CharField(source='mentor.full_name', read_only=True)
+
+    class Meta:
+        model = MentorAttendance
+        fields = [
+            'id', 'mentor_name', 'visit_date',
+            'check_in', 'check_out', 'work_duration_minutes',
+            'device_model', 'is_from_different_device',
+            'is_archived', 'is_cancelled', 'cancelled_at',
+        ]
+        read_only_fields = fields
+
+
+class TodayAttendanceSerializer(serializers.ModelSerializer):
+    """Сериализатор посещений за сегодня"""
+    mentor = MentorShortForAttendanceSerializer(read_only=True)
+    user_info = serializers.SerializerMethodField()
+    device_model_display = serializers.CharField(source='get_device_model', read_only=True)
+
+    class Meta:
+        model = MentorAttendance
+        fields = [
+            'id', 'mentor', 'user_info', 'visit_date',
+            'check_in', 'check_out', 'work_duration_minutes',
+            'device_model', 'device_model_display',
+            'is_from_different_device', 'is_archived', 'is_cancelled',
+        ]
+        read_only_fields = fields
+
+    def get_user_info(self, obj):
+        """Возвращает информацию о привязанном пользователе, если есть"""
+        try:
+            user = __import__('accounts.models', fromlist=['User']).User.objects.get(mentor_profile=obj.mentor)
+            return {
+                'id': str(user.id),
+                'username': user.username,
+                'first_name': user.first_name,
+                'last_name': user.last_name,
+                'role': user.role,
+            }
+        except __import__('accounts.models', fromlist=['User']).User.DoesNotExist:
+            return None
+
+
+# ==================== CANCEL/ARCHIVE SERIALIZERS ====================
+
+class MentorAttendanceCancelSerializer(serializers.Serializer):
+    """Сериализатор для отмены посещения"""
+    cancellation_note = serializers.CharField(
+        max_length=500, required=False, allow_blank=True,
+        help_text="Причина отмены"
+    )
+
+
+class MentorAttendanceArchiveSerializer(serializers.Serializer):
+    """Сериализатор для архивации посещения"""
+    pass
+
+
+class MentorAttendanceStatsSerializer(serializers.Serializer):
+    """Статистика посещений ментора"""
+    mentor_id = serializers.UUIDField()
+    mentor_name = serializers.CharField()
+    total_days = serializers.IntegerField(help_text="Всего дней посещений")
+    total_check_ins = serializers.IntegerField(help_text="Всего отметок прихода")
+    total_check_outs = serializers.IntegerField(help_text="Всего отметок ухода")
+    avg_work_duration_minutes = serializers.FloatField(
+        allow_null=True,
+        help_text="Средняя длительность работы (мин)"
+    )
+    total_work_duration_minutes = serializers.IntegerField(
+        allow_null=True,
+        help_text="Общая длительность работы (мин)"
+    )
+
+
+# ==================== MENTOR QR TOKEN SERIALIZERS ====================
+
+class MentorQRTokenSerializer(serializers.ModelSerializer):
+    """Сериализатор QR-токена для ментора (ответ)"""
+    qr_url = serializers.SerializerMethodField(help_text="Полный URL для QR-кода")
+    mentor_name = serializers.CharField(source='mentor.full_name', read_only=True)
+
+    class Meta:
+        model = MentorQRToken
+        fields = ['id', 'token', 'mentor_id', 'mentor_name', 'qr_url', 'expires_at', 'is_used']
+        read_only_fields = fields
+
+    def get_qr_url(self, obj) -> str:
+        request = self.context.get('request')
+        if request:
+            return request.build_absolute_uri(f'/api/attendance/mentor-attendance/scan/{obj.token}/')
+        return f'/api/attendance/mentor-attendance/scan/{obj.token}/'
+
+
+class MentorQRTokenCreateSerializer(serializers.Serializer):
+    """Сериализатор для создания QR-токена менеджером"""
+    mentor_id = serializers.UUIDField(help_text="ID ментора, для которого создаётся QR")
+
+
+class MentorCheckInSerializer(serializers.Serializer):
+    """Сериализатор для отметки прихода ментора"""
+    device_fingerprint = serializers.CharField(
+        max_length=500, required=False, allow_blank=True,
+        help_text="Отпечаток устройства (User-Agent или generated)"
+    )
+
+
+class MentorCheckOutSerializer(serializers.Serializer):
+    """Сериализатор для отметки ухода ментора"""
+    device_fingerprint = serializers.CharField(
+        max_length=500, required=False, allow_blank=True,
+        help_text="Отпечаток устройства (должен совпадать с check_in)"
+    )

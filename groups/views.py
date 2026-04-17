@@ -8,6 +8,7 @@ from django.db.models import Count, Q
 from django.utils.timezone import now
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample
 from drf_spectacular.types import OpenApiTypes
+from rest_framework.generics import DestroyAPIView
 
 from groups.models import Group, Enrollment, Schedule
 from groups.serializers import (
@@ -225,7 +226,6 @@ class EnrollmentListView(generics.ListAPIView):
                 'student_id': 'uuid-студента',
                 'group_id': 'uuid-группы',
                 'custom_price': 4500,
-                'first_month_price': 4000,
                 'contract_status': 'pending'
             },
             status_codes=[201]
@@ -484,7 +484,7 @@ class EnrollmentTransferView(APIView):
             student=enrollment.student,
             group=new_group,
             custom_price=enrollment.custom_price,
-            first_month_price=enrollment.first_month_price,
+            locked_price=enrollment.locked_price,
             enrolled_at=now().date(),
             created_by=request.user,
             contract_status=enrollment.contract_status
@@ -561,12 +561,8 @@ class GroupInvoiceCreateView(APIView):
         skipped_count = 0
 
         for enrollment in active_enrollments:
-            # Определяем цену: custom_price → group.default_price → course.default_price
-            amount = (
-                enrollment.custom_price
-                or group.default_price
-                or group.course.default_price
-            )
+            # Используем effective_price зачисления
+            amount = enrollment.effective_price
 
             # Проверяем, нет ли уже счёта на этот период
             existing_invoice = Invoice.objects.filter(
@@ -716,6 +712,24 @@ class ScheduleDetailView(generics.RetrieveAPIView):
 class ScheduleUpdateView(generics.UpdateAPIView):
     """Обновление расписания"""
     serializer_class = ScheduleUpdateSerializer
+    permission_classes = [IsAuthenticated]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return Schedule.objects.all()
+
+
+@extend_schema(
+    tags=['schedule'],
+    summary='Удалить расписание',
+    description='Удаление расписания по ID',
+    responses={
+        204: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT
+    }
+)
+class ScheduleDeleteView(DestroyAPIView):
+    """Удаление расписания"""
     permission_classes = [IsAuthenticated]
     lookup_field = 'id'
 

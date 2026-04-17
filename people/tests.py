@@ -352,16 +352,44 @@ class TestMentorCreateView:
     def test_create_mentor_unauthenticated(self, api_client):
         """Создание ментора неавторизованным пользователем"""
         url = reverse('people:mentor-create')
-        
+
         data = {
             'full_name': 'Тест Ментор',
             'phone': '+996700555666',
             'specializations': ['Python']
         }
-        
+
         response = api_client.post(url, data)
-        
+
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    def test_create_mentor_generates_user(self, auth_client):
+        """При создании ментора автоматически создаётся User"""
+        client, user = auth_client
+        url = reverse('people:mentor-create')
+
+        data = {
+            'full_name': 'Иванов Иван',
+            'phone': '+996700999111',
+            'specializations': ['Python'],
+            'is_active': True
+        }
+
+        response = client.post(url, data, format='json')
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert 'generated_credentials' in response.data
+        assert 'username' in response.data['generated_credentials']
+        assert 'password' in response.data['generated_credentials']
+
+        # Проверяем что User создан
+        from accounts.models import User
+        mentor = Mentor.objects.get(id=response.data['id'])
+        assert User.objects.filter(mentor_profile=mentor).exists()
+
+        user = User.objects.get(mentor_profile=mentor)
+        assert user.role == User.Role.MENTOR
+        assert user.username == response.data['generated_credentials']['username']
 
 
 @pytest.mark.django_db

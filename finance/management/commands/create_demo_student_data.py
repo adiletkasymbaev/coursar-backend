@@ -47,11 +47,7 @@ class Command(BaseCommand):
             return
 
         student = enrollment.student
-        amount = (
-            enrollment.custom_price
-            or group.default_price
-            or group.course.default_price
-        )
+        amount = enrollment.effective_price
 
         self.stdout.write(f'Студент: {student.last_name} {student.first_name}')
         self.stdout.write(f'Группа: {group.name}')

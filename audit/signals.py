@@ -4,7 +4,8 @@ from django.utils.timezone import now
 
 from audit.models import ActionLog
 from finance.models import Invoice, Payment
-from groups.models import Enrollment
+from groups.models import Enrollment, Group
+from catalog.models import Course
 
 
 @receiver(post_save, sender=Invoice)
@@ -79,7 +80,7 @@ def log_enrollment_created(sender, instance, created, **kwargs):
                 'student_id': str(instance.student.id),
                 'group_id': str(instance.group.id),
                 'custom_price': instance.custom_price,
-                'first_month_price': instance.first_month_price
+                'effective_price': instance.effective_price,
             }
         )
 
@@ -149,4 +150,49 @@ def log_enrollment_transfer(sender, instance, **kwargs):
                     }
                 )
         except Enrollment.DoesNotExist:
+            pass
+
+
+@receiver(post_save, sender=Group)
+def log_group_price_changed(sender, instance, **kwargs):
+    """Логирование изменения цены группы"""
+    if not instance._state.adding:
+        try:
+            old_instance = Group.objects.get(pk=instance.pk)
+            if old_instance.default_price != instance.default_price:
+                ActionLog.objects.create(
+                    user=None,  # Изменение через API/admin, user логируется в views
+                    action=ActionLog.Action.PRICE_CHANGED,
+                    entity_type='Group',
+                    entity_id=instance.id,
+                    payload={
+                        'old_default_price': old_instance.default_price,
+                        'new_default_price': instance.default_price,
+                        'group_name': instance.name,
+                        'course_id': str(instance.course.id),
+                    }
+                )
+        except Group.DoesNotExist:
+            pass
+
+
+@receiver(post_save, sender=Course)
+def log_course_price_changed(sender, instance, created, **kwargs):
+    """Логирование изменения цены курса"""
+    if not created:
+        try:
+            old_instance = Course.objects.get(pk=instance.pk)
+            if old_instance.default_price != instance.default_price:
+                ActionLog.objects.create(
+                    user=None,  # Логируется в views/admin
+                    action=ActionLog.Action.PRICE_CHANGED,
+                    entity_type='Course',
+                    entity_id=instance.id,
+                    payload={
+                        'old_default_price': old_instance.default_price,
+                        'new_default_price': instance.default_price,
+                        'course_name': instance.name,
+                    }
+                )
+        except Course.DoesNotExist:
             pass

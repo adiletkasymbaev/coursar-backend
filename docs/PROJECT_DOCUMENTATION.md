@@ -20,10 +20,10 @@ Dates: ISO 8601
 
 | Role | Права |
 |---|---|
-| `director` | Всё + confirm-cancel платежей + audit logs |
-| `admin` | Всё + confirm-cancel платежей + audit logs |
-| `manager` | Студенты, группы, финансы, посещаемость |
-| `mentor` | Просмотр групп + отметка посещаемости |
+| `director` | Всё + confirm-cancel платежей + audit logs + отмена посещений сотрудников |
+| `admin` | Всё + confirm-cancel платежей + audit logs + отмена посещений сотрудников |
+| `manager` | Студенты, группы, финансы, посещаемость + архивация посещений сотрудников |
+| `mentor` | Просмотр групп + отметка посещаемости (студенты) + сканирование QR (свои посещения) |
 
 ---
 
@@ -101,6 +101,29 @@ lesson_date, status(present|absent|late|trial)
 note, marked_by → User, marked_at
 ```
 Constraints: одно посещение в день на enrollment; одно trial в день на student+group
+
+### attendance · MentorAttendance (посещения сотрудников)
+```
+mentor → Mentor, visit_date
+check_in, check_out (DateTimeField, nullable)
+device_fingerprint: str (SHA256 хэш User-Agent)
+device_model: str (iPhone, Samsung SM-*, Android, Windows PC, ...)
+is_from_different_device: bool (предупреждение при уходе с другого устройства)
+is_archived: bool (скрыто в архив, по умолчанию False)
+cancelled_by → User (nullable, только director/admin)
+cancelled_at, cancellation_note
+```
+Computed: `work_duration_minutes`, `is_cancelled`
+Constraint: `unique(mentor, visit_date)` — одна запись в день
+
+### attendance · MentorQRToken
+```
+mentor → Mentor, token: str (unique, db_index)
+is_used, used_at, expires_at
+device_fingerprint: str (привязка к устройству при первом скане)
+```
+Computed: `is_expired`, `is_valid`
+TTL: 10 минут
 
 ### finance · Invoice
 ```
@@ -200,7 +223,7 @@ GET    <uuid>/financial-stats/
 
 **Transfer** создаёт новое зачисление (копирует цены), старому ставит `transferred`.
 
-### Attendance `/api/attendance/`
+### Attendance `/api/attendance/` — посещаемость студентов
 ```
 GET    /                        ?group=&lesson_date__gte=&lesson_date__lte=
 POST   /                        одиночная запись
@@ -209,6 +232,53 @@ GET    stats/
 GET    <uuid>/
 PUT    <uuid>/update/
 DELETE <uuid>/delete/
+```
+
+### Mentor Attendance `/api/attendance/` — посещения сотрудников (QR-система)
+
+**Flow:** Менеджер создаёт QR-токен → Сотрудник сканирует QR со своего устройства → Отмечается приход/уход.
+Требуется авторизация. QR привязывается к устройству при первом скане. Один день = 1 приход + 1 уход.
+
+```
+# Список посещений (менеджер+)
+GET    mentor-attendance/       ?mentor=&visit_date__gte=&visit_date__lte=&has_check_in=&has_check_out=&is_archived=&is_cancelled=
+# По умолчанию архивные и отменённые скрыты
+
+# Статистика за период
+GET    mentor-attendance/stats/ ?date_from=&date_to=&mentor=
+
+# QR-токен: менеджер создаёт для конкретного ментора
+POST   mentor-attendance/qr-token/  { mentor_id }   → { token, qr_url, expires_at }
+
+# Сканирование QR (требует авторизации!)
+GET    mentor-attendance/scan/<token>/  → { action: check_in|check_out, attendance, warning? }
+
+# Отменить посещение (только director/admin)
+POST   mentor-attendance/<uuid:id>/cancel/  { cancellation_note? }
+
+# Архивировать/разархивировать (manager/director/admin)
+POST   mentor-attendance/<uuid:id>/archive/ → { detail, attendance }
+```
+
+**Правила сканирования:**
+- Требуется `user.mentor_profile` — аккаунт должен быть привязан к ментору
+- QR должен быть создан для **этого** ментора (иначе 403)
+- При первом скане запоминается устройство (fingerprint + модель из User-Agent)
+- Последующие сканы того же QR с другого устройства → 400
+- Приход и уход должны быть с одного устройства; если другое → `warning` + `is_from_different_device=True`
+- Третий скан в тот же день → 400 ("уже отметили приход и уход")
+
+### Пользователи и их посещения `/api/attendance/`
+
+```
+# Все пользователи с ролями и mentor_profile
+GET    users/                   ?role=manager|mentor|director|admin&has_mentor_profile=true|false
+
+# Приходы/уходы конкретного пользователя (через mentor_profile)
+GET    users/<user_id>/attendances/  ?visit_date__gte=&visit_date__lte=&include_archived=true|false
+
+# Посещения за сегодня (кто и когда)
+GET    today/
 ```
 
 ### Invoices `/api/finance/invoices/`

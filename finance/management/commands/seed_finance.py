@@ -61,11 +61,7 @@ class Command(BaseCommand):
             # Для каждого студента создаём разные сценарии
             for enrollment in enrollments:
                 student = enrollment.student
-                amount = (
-                    enrollment.custom_price
-                    or group.default_price
-                    or group.course.default_price
-                )
+                amount = enrollment.effective_price
 
                 # Сценарий 1: Текущий месяц (ожидает оплаты)
                 self._create_invoice_for_period(

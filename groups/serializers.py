@@ -72,6 +72,11 @@ class GroupCreateSerializer(serializers.ModelSerializer):
             'started_at', 'prep_lesson_at', 'status'
         ]
 
+    def validate_default_price(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Цена не может быть отрицательной")
+        return value
+
     def validate(self, attrs):
         course_id = attrs.get('course_id')
         mentor_id = attrs.get('mentor_id')
@@ -167,6 +172,11 @@ class GroupUpdateSerializer(serializers.ModelSerializer):
             'status', 'status_display', 'active_students_count'
         ]
         read_only_fields = ['id', 'active_students_count', 'created_at']
+
+    def validate_default_price(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Цена не может быть отрицательной")
+        return value
 
     def get_active_students_count(self, obj) -> int:
         return obj.active_students_count
@@ -392,13 +402,13 @@ class EnrollmentListSerializer(serializers.ModelSerializer):
         model = Enrollment
         fields = [
             'id', 'student', 'group', 'student_id', 'group_id',
-            'status', 'status_display', 'custom_price', 'first_month_price',
+            'status', 'status_display', 'custom_price', 'locked_price',
             'effective_price', 'enrolled_at', 'exited_at',
             'exit_reason', 'exit_reason_display', 'exit_comment',
             'freeze_until', 'contract_status', 'contract_status_display',
             'contract_signed_at'
         ]
-        read_only_fields = ['id', 'effective_price', 'enrolled_at']
+        read_only_fields = ['id', 'effective_price', 'locked_price', 'enrolled_at']
 
 
 class EnrollmentCreateSerializer(serializers.ModelSerializer):
@@ -406,15 +416,14 @@ class EnrollmentCreateSerializer(serializers.ModelSerializer):
     student_id = serializers.UUIDField(write_only=True)
     group_id = serializers.UUIDField(write_only=True)
     enrolled_at = serializers.DateField(required=False)
-    # Делаем поля необязательными - цена будет взята из курса
+    # Цена будет взята из курса автоматически
     custom_price = serializers.IntegerField(required=False, allow_null=True, min_value=0)
-    first_month_price = serializers.IntegerField(required=False, allow_null=True, min_value=0)
 
     class Meta:
         model = Enrollment
         fields = [
             'id', 'student_id', 'group_id',
-            'custom_price', 'first_month_price',
+            'custom_price',
             'enrolled_at', 'contract_status'
         ]
 
@@ -455,18 +464,20 @@ class EnrollmentCreateSerializer(serializers.ModelSerializer):
         validated_data['created_by'] = self.context['request'].user
         if 'enrolled_at' not in validated_data:
             validated_data['enrolled_at'] = now().date()
-        
-        # Если custom_price не указан, берём цену из курса
-        if validated_data.get('custom_price') is None:
-            group = validated_data['group']
-            validated_data['custom_price'] = group.course.default_price
-        
-        # Если first_month_price не указан, берём из custom_price или курса
-        if validated_data.get('first_month_price') is None:
-            group = validated_data['group']
-            custom_price = validated_data.get('custom_price')
-            validated_data['first_month_price'] = custom_price or group.course.default_price
-        
+
+        # Фиксируем авто-цену на момент зачисления
+        group = validated_data['group']
+        custom_price = validated_data.get('custom_price')
+        validated_data['locked_price'] = (
+            custom_price
+            or group.default_price
+            or group.course.default_price
+        )
+
+        # Если custom_price не указан, не заполняем его автоматически —
+        # пусть effective_price использует locked_price
+        # custom_price = ручная цена менеджера, locked_price = авто-цена
+
         return super().create(validated_data)
 
 
@@ -493,7 +504,7 @@ class EnrollmentDetailSerializer(serializers.ModelSerializer):
         model = Enrollment
         fields = [
             'id', 'student', 'group',
-            'status', 'status_display', 'custom_price', 'first_month_price',
+            'status', 'status_display', 'custom_price', 'locked_price',
             'effective_price', 'enrolled_at', 'exited_at',
             'exit_reason', 'exit_reason_display', 'exit_comment',
             'freeze_until', 'contract_status', 'contract_status_display',
@@ -514,11 +525,11 @@ class EnrollmentUpdateSerializer(serializers.ModelSerializer):
         model = Enrollment
         fields = [
             'id', 'status', 'status_display',
-            'custom_price', 'first_month_price', 'effective_price',
+            'custom_price', 'locked_price', 'effective_price',
             'exited_at', 'exit_reason', 'exit_comment',
             'freeze_until', 'contract_status', 'contract_signed_at'
         ]
-        read_only_fields = ['id', 'effective_price', 'enrolled_at']
+        read_only_fields = ['id', 'effective_price', 'locked_price', 'enrolled_at']
 
 
 class EnrollmentExitSerializer(serializers.Serializer):
