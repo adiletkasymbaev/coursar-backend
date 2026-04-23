@@ -19,6 +19,7 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         MANAGER    = 'manager',    'Менеджер'
         MENTOR     = 'mentor',     'Ментор'
+        STUDENT    = 'student',    'Ученик'
         DIRECTOR   = 'director',   'Руководитель'
         ADMIN      = 'admin',      'Администратор'
 
@@ -39,6 +40,13 @@ class User(AbstractUser):
     )
     mentor_profile = models.OneToOneField(
         'people.Mentor',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='django_user'
+    )
+    student_profile = models.OneToOneField(
+        'people.Student',
         null=True,
         blank=True,
         on_delete=models.SET_NULL,

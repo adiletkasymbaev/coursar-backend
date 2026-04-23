@@ -192,8 +192,8 @@ class MyGroupSerializer(serializers.Serializer):
     course = serializers.CharField()
     students = serializers.IntegerField()
     schedule = serializers.ListField(
-        child=ScheduleWeekSerializer(),
-        help_text="Расписание занятий"
+        child=serializers.DictField(),
+        help_text="Расписание занятий (JSON)"
     )
 
 

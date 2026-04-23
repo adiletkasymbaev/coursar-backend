@@ -20,6 +20,8 @@ class Student(models.Model):
     birth_date   = models.DateField(null=True, blank=True)
     source       = models.CharField(max_length=20, choices=Source.choices, blank=True)
     comment      = models.TextField(blank=True)
+    generated_password = models.CharField(max_length=128, blank=True, default='',
+                                           help_text='Сгенерированный пароль')
     created_at   = models.DateTimeField(auto_now_add=True)
     created_by   = models.ForeignKey(User, on_delete=models.PROTECT,
                                      related_name='created_students')
@@ -135,6 +137,8 @@ class Mentor(models.Model):
         help_text='Список специализаций (например, ["Python", "Django"])'
     )
     is_active        = models.BooleanField(default=True)
+    generated_password = models.CharField(max_length=128, blank=True, default='',
+                                          help_text='Сгенерированный пароль (хранится в открытом виде для директора)')
 
     def __str__(self):
         return self.full_name

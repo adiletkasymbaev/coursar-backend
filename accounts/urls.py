@@ -1,9 +1,14 @@
-from django.urls import path
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
 from .views import (
     LoginView, TokenRefreshView, ProfileView,
     ChangeNameView, ChangePasswordView,
-    LogoutView, DeleteAccountView
+    LogoutView, DeleteAccountView,
+    UserViewSet
 )
+
+router = DefaultRouter()
+router.register(r'users', UserViewSet, basename='user')
 
 app_name = 'accounts'
 
@@ -20,4 +25,7 @@ urlpatterns = [
     
     # Удаление аккаунта
     path('account/delete/', DeleteAccountView.as_view(), name='delete-account'),
+    
+    # Users CRUD
+    path('', include(router.urls)),
 ]

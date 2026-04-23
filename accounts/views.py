@@ -1,7 +1,7 @@
-from rest_framework import status, generics
+from rest_framework import status, generics, filters, viewsets
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from rest_framework_simplejwt.tokens import RefreshToken
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample, OpenApiRequest
 from drf_spectacular.types import OpenApiTypes
@@ -11,7 +11,7 @@ from .serializers import (
     ProfileSerializer, ChangeNameRequestSerializer,
     ChangePasswordRequestSerializer,
     LogoutRequestSerializer,
-    UserSerializer
+    UserSerializer, UserListSerializer, UserDetailSerializer, UserCreateUpdateSerializer
 )
 from .models import User
 
@@ -317,4 +317,162 @@ class DeleteAccountView(APIView):
             )
         
         user.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ==================== USER CRUD ====================
+
+class IsManagerOrAdminOrDirector:
+    """Permission: только manager, director, admin"""
+    def has_permission(self, request, view):
+        return request.user and request.user.is_authenticated and request.user.role in ['manager', 'director', 'admin']
+
+
+class UserViewSet(viewsets.ModelViewSet):
+    """
+    CRUD операции для пользователей.
+    
+    - list: Список пользователей с фильтрами
+    - retrieve: Детальная информация о пользователе
+    - create: Создание нового пользователя
+    - update: Полное обновление пользователя
+    - partial_update: Частичное обновление пользователя
+    - destroy: Удаление пользователя
+    """
+    queryset = User.objects.all()
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['username', 'email', 'first_name', 'last_name']
+    ordering_fields = ['username', 'email', 'date_joined', 'last_login', 'first_name', 'last_name']
+    
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return UserListSerializer
+        elif self.action in ['create', 'update', 'partial_update']:
+            return UserCreateUpdateSerializer
+        return UserDetailSerializer
+
+    def get_permissions(self):
+        """
+        Разные права для разных действий:
+        - list: manager, director, admin
+        - retrieve: manager, director, admin (только свой или подчинённых)
+        - create: director, admin
+        - update/partial_update: director, admin
+        - destroy: admin только
+        """
+        if self.action == 'list':
+            permission_classes = [IsAuthenticated, IsManagerOrAdminOrDirector]
+        elif self.action == 'retrieve':
+            permission_classes = [IsAuthenticated, IsManagerOrAdminOrDirector]
+        elif self.action == 'create':
+            permission_classes = [IsAuthenticated, IsAdminUser]
+        elif self.action in ['update', 'partial_update']:
+            permission_classes = [IsAuthenticated, IsAdminUser]
+        elif self.action == 'destroy':
+            permission_classes = [IsAuthenticated, IsAdminUser]
+        else:
+            permission_classes = [IsAuthenticated]
+        
+        return [permission() for permission in permission_classes]
+
+    def get_queryset(self):
+        """
+        Фильтрация queryset:
+        - role: фильтр по роли
+        - has_mentor_profile: true/false
+        - is_active: true/false
+        """
+        queryset = User.objects.select_related('mentor_profile').all()
+        
+        # Фильтр по роли
+        role = self.request.query_params.get('role')
+        if role:
+            queryset = queryset.filter(role=role)
+        
+        # Фильтр по наличию mentor_profile
+        has_mentor = self.request.query_params.get('has_mentor_profile')
+        if has_mentor == 'true':
+            queryset = queryset.filter(mentor_profile__isnull=False)
+        elif has_mentor == 'false':
+            queryset = queryset.filter(mentor_profile__isnull=True)
+        
+        # Фильтр по активности
+        is_active = self.request.query_params.get('is_active')
+        if is_active == 'true':
+            queryset = queryset.filter(is_active=True)
+        elif is_active == 'false':
+            queryset = queryset.filter(is_active=False)
+        
+        return queryset
+
+    @extend_schema(
+        tags=['users'],
+        summary='Список пользователей',
+        description='Получение списка всех пользователей с фильтрами и поиском',
+        parameters=[
+            OpenApiParameter('role', str, description='Фильтр по роли (manager, mentor, director, admin)'),
+            OpenApiParameter('has_mentor_profile', bool, description='Наличие профиля ментора'),
+            OpenApiParameter('is_active', bool, description='Активен ли пользователь'),
+            OpenApiParameter('search', str, description='Поиск по username, email, имени'),
+            OpenApiParameter('ordering', str, description='Сортировка (например: -date_joined, username)'),
+        ],
+        responses={200: UserListSerializer(many=True)},
+    )
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
+
+    @extend_schema(
+        tags=['users'],
+        summary='Детальная информация о пользователе',
+        description='Получение полной информации о пользователе по ID',
+        responses={200: UserDetailSerializer},
+    )
+    def retrieve(self, request, *args, **kwargs):
+        return super().retrieve(request, *args, **kwargs)
+
+    @extend_schema(
+        tags=['users'],
+        summary='Создание пользователя',
+        description='Создание нового пользователя с указанием роли и пароля',
+        request=UserCreateUpdateSerializer,
+        responses={201: UserDetailSerializer},
+    )
+    def create(self, request, *args, **kwargs):
+        return super().create(request, *args, **kwargs)
+
+    @extend_schema(
+        tags=['users'],
+        summary='Обновление пользователя',
+        description='Полное обновление данных пользователя',
+        request=UserCreateUpdateSerializer,
+        responses={200: UserDetailSerializer},
+    )
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
+    @extend_schema(
+        tags=['users'],
+        summary='Частичное обновление пользователя',
+        description='Частичное обновление данных пользователя (PATCH)',
+        request=UserCreateUpdateSerializer(partial=True),
+        responses={200: UserDetailSerializer},
+    )
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
+
+    @extend_schema(
+        tags=['users'],
+        summary='Удаление пользователя',
+        description='Безвозвратное удаление пользователя с каскадным удалением ActionLog',
+        responses={204: None},
+    )
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        
+        # Каскадное удаление связанных ActionLog
+        from audit.models import ActionLog
+        ActionLog.objects.filter(user=instance).delete()
+        
+        # Удаляем пользователя
+        self.perform_destroy(instance)
         return Response(status=status.HTTP_204_NO_CONTENT)

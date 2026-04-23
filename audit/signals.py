@@ -1,11 +1,13 @@
-from django.db.models.signals import post_save
+from django.db.models.signals import post_save, pre_save, post_delete
 from django.dispatch import receiver
 from django.utils.timezone import now
 
 from audit.models import ActionLog
-from finance.models import Invoice, Payment
-from groups.models import Enrollment, Group
-from catalog.models import Course
+from finance.models import Invoice, Payment, Expense, Income
+from groups.models import Enrollment, Group, Schedule
+from catalog.models import Course, Room
+from people.models import Student, Mentor
+from attendance.models import Attendance, MentorAttendance
 
 
 @receiver(post_save, sender=Invoice)
@@ -196,3 +198,167 @@ def log_course_price_changed(sender, instance, created, **kwargs):
                 )
         except Course.DoesNotExist:
             pass
+
+
+# ==================== ADDITIONAL SIGNALS ====================
+
+@receiver(post_save, sender=Student)
+def log_student_created(sender, instance, created, **kwargs):
+    """Логирование создания студента"""
+    if created:
+        ActionLog.objects.create(
+            user=instance.created_by,
+            action=ActionLog.Action.STUDENT_CREATED,
+            entity_type='Student',
+            entity_id=instance.id,
+            payload={
+                'full_name': f'{instance.last_name} {instance.first_name}',
+                'phone': instance.phone,
+                'source': instance.source,
+            }
+        )
+
+
+@receiver(post_save, sender=Mentor)
+def log_mentor_created(sender, instance, created, **kwargs):
+    """Логирование создания ментора"""
+    if created:
+        ActionLog.objects.create(
+            user=None,  # Создаётся через API, user логируется там
+            action=ActionLog.Action.MENTOR_CREATED,
+            entity_type='Mentor',
+            entity_id=instance.id,
+            payload={
+                'full_name': instance.full_name,
+                'phone': instance.phone,
+                'specializations': instance.specializations,
+            }
+        )
+
+
+@receiver(post_save, sender=Group)
+def log_group_created(sender, instance, created, **kwargs):
+    """Логирование создания группы"""
+    if created:
+        ActionLog.objects.create(
+            user=None,  # Логируется в views
+            action=ActionLog.Action.GROUP_CREATED,
+            entity_type='Group',
+            entity_id=instance.id,
+            payload={
+                'name': instance.name,
+                'course_id': str(instance.course.id),
+                'mentor_id': str(instance.mentor.id),
+                'status': instance.status,
+            }
+        )
+
+
+@receiver(post_save, sender=Schedule)
+def log_schedule_created(sender, instance, created, **kwargs):
+    """Логирование создания расписания"""
+    if created:
+        ActionLog.objects.create(
+            user=None,  # Логируется в views
+            action=ActionLog.Action.SCHEDULE_CREATED,
+            entity_type='Schedule',
+            entity_id=instance.id,
+            payload={
+                'group_id': str(instance.group.id),
+                'day_of_week': instance.day_of_week,
+                'start_time': str(instance.start_time),
+                'end_time': str(instance.end_time),
+            }
+        )
+
+
+@receiver(post_save, sender=Attendance)
+def log_attendance_created(sender, instance, created, **kwargs):
+    """Логирование записи посещаемости"""
+    if created:
+        ActionLog.objects.create(
+            user=instance.marked_by,
+            action=ActionLog.Action.ATTENDANCE_CREATED,
+            entity_type='Attendance',
+            entity_id=instance.id,
+            payload={
+                'student_id': str(instance.student.id),
+                'group_id': str(instance.group.id),
+                'lesson_date': str(instance.lesson_date),
+                'status': instance.status,
+            }
+        )
+
+
+@receiver(post_save, sender=MentorAttendance)
+def log_mentor_check_in_out(sender, instance, **kwargs):
+    """Логирование прихода/ухода ментора"""
+    if not instance._state.adding:
+        try:
+            old_instance = MentorAttendance.objects.get(pk=instance.pk)
+            
+            # Логирование прихода
+            if old_instance.check_in is None and instance.check_in is not None:
+                ActionLog.objects.create(
+                    user=None,  # Автоматическое действие через QR
+                    action=ActionLog.Action.MENTOR_CHECK_IN,
+                    entity_type='MentorAttendance',
+                    entity_id=instance.id,
+                    payload={
+                        'mentor_id': str(instance.mentor.id),
+                        'mentor_name': instance.mentor.full_name,
+                        'check_in': str(instance.check_in),
+                        'device_model': instance.device_model,
+                    }
+                )
+            
+            # Логирование ухода
+            if old_instance.check_out is None and instance.check_out is not None:
+                ActionLog.objects.create(
+                    user=None,
+                    action=ActionLog.Action.MENTOR_CHECK_OUT,
+                    entity_type='MentorAttendance',
+                    entity_id=instance.id,
+                    payload={
+                        'mentor_id': str(instance.mentor.id),
+                        'mentor_name': instance.mentor.full_name,
+                        'check_out': str(instance.check_out),
+                        'work_duration_minutes': instance.work_duration_minutes,
+                    }
+                )
+        except MentorAttendance.DoesNotExist:
+            pass
+
+
+@receiver(post_save, sender=Expense)
+def log_expense_created(sender, instance, created, **kwargs):
+    """Логирование создания расхода"""
+    if created:
+        ActionLog.objects.create(
+            user=instance.created_by,
+            action=ActionLog.Action.EXPENSE_CREATED,
+            entity_type='Expense',
+            entity_id=instance.id,
+            payload={
+                'category': instance.category,
+                'amount': instance.amount,
+                'expense_date': str(instance.expense_date),
+            }
+        )
+
+
+@receiver(post_save, sender=Income)
+def log_income_created(sender, instance, created, **kwargs):
+    """Логирование создания дохода"""
+    if created:
+        ActionLog.objects.create(
+            user=instance.created_by,
+            action=ActionLog.Action.INCOME_CREATED,
+            entity_type='Income',
+            entity_id=instance.id,
+            payload={
+                'type': instance.type,
+                'amount': instance.amount,
+                'income_date': str(instance.income_date),
+            }
+        )

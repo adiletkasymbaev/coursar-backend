@@ -85,9 +85,12 @@ class Command(BaseCommand):
                 mentor_profile=mentor
             )
 
+            mentor.generated_password = password
+            mentor.save(update_fields=['generated_password'])
+
             self.stdout.write(
                 self.style.SUCCESS(
-                    f'✓ {mentor.full_name} -> username: {username}, password: {password}'
+                    f'[OK] {mentor.full_name} -> username: {username}, password: {password}'
                 )
             )
             created += 1

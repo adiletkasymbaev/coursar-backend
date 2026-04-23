@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.utils.timezone import now
-from attendance.models import Attendance, MentorAttendance, MentorQRToken
+from attendance.models import Attendance, Lesson, MentorAttendance, MentorQRToken
 from groups.models import Group, Enrollment
 from people.models import Student
 
@@ -50,14 +50,15 @@ class AttendanceListSerializer(serializers.ModelSerializer):
     student = StudentShortSerializer(read_only=True)
     group = GroupShortSerializer(read_only=True)
     enrollment_id = serializers.UUIDField(source='enrollment.id', read_only=True, allow_null=True)
+    lesson_id = serializers.UUIDField(source='lesson.id', read_only=True, allow_null=True)
     marked_by_name = serializers.CharField(source='marked_by.get_full_name', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
 
     class Meta:
         model = Attendance
         fields = [
-            'id', 'enrollment_id', 'student', 'group', 'lesson_date',
-            'status', 'status_display', 'note', 'marked_by_name', 'marked_at'
+            'id', 'enrollment_id', 'lesson_id', 'student', 'group', 'lesson_date',
+            'status', 'status_display', 'grade', 'note', 'marked_by_name', 'marked_at'
         ]
         read_only_fields = fields
 
@@ -67,12 +68,13 @@ class AttendanceCreateSerializer(serializers.ModelSerializer):
     student_id = serializers.UUIDField(write_only=True)
     group_id = serializers.UUIDField(write_only=True)
     enrollment_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
+    lesson_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
 
     class Meta:
         model = Attendance
         fields = [
-            'id', 'enrollment_id', 'student_id', 'group_id',
-            'lesson_date', 'status', 'note'
+            'id', 'enrollment_id', 'lesson_id', 'student_id', 'group_id',
+            'lesson_date', 'status', 'grade', 'note'
         ]
 
     def validate(self, attrs):
@@ -81,22 +83,27 @@ class AttendanceCreateSerializer(serializers.ModelSerializer):
         student_id = attrs.get('student_id')
         group_id = attrs.get('group_id')
         enrollment_id = attrs.get('enrollment_id')
-        status = attrs.get('status')
+        lesson_id = attrs.get('lesson_id')
+        status_val = attrs.get('status')
         lesson_date = attrs.get('lesson_date')
 
-        # Проверка студента
         try:
             student = Student.objects.get(id=student_id)
         except Student.DoesNotExist:
             raise serializers.ValidationError({'student_id': 'Студент не найден'})
 
-        # Проверка группы
         try:
             group = Group.objects.get(id=group_id)
         except Group.DoesNotExist:
             raise serializers.ValidationError({'group_id': 'Группа не найдена'})
 
-        # Проверка enrollment
+        lesson = None
+        if lesson_id:
+            try:
+                lesson = Lesson.objects.get(id=lesson_id)
+            except Lesson.DoesNotExist:
+                raise serializers.ValidationError({'lesson_id': 'Занятие не найдено'})
+
         enrollment = None
         if enrollment_id:
             try:
@@ -110,44 +117,56 @@ class AttendanceCreateSerializer(serializers.ModelSerializer):
                     'enrollment_id': 'Зачисление не найдено для данного студента и группы'
                 })
         else:
-            # Если enrollment не указан, статус должен быть TRIAL
-            if status != Attendance.Status.TRIAL:
+            if status_val != Attendance.Status.TRIAL:
                 raise serializers.ValidationError({
                     'status': 'Для пробного занятия статус должен быть "trial"'
                 })
 
-        # Проверка на дублирование
         if enrollment:
-            if Attendance.objects.filter(
-                enrollment=enrollment,
-                lesson_date=lesson_date
-            ).exists():
+            try:
+                Attendance.objects.get(
+                    enrollment=enrollment,
+                    lesson_date=lesson_date
+                )
                 raise serializers.ValidationError({
                     'lesson_date': 'Посещаемость уже отмечена для этого студента на эту дату'
                 })
+            except Attendance.DoesNotExist:
+                pass
         else:
-            if Attendance.objects.filter(
-                student=student,
-                group=group,
-                lesson_date=lesson_date,
-                status=Attendance.Status.TRIAL
-            ).exists():
+            try:
+                Attendance.objects.get(
+                    student=student,
+                    group=group,
+                    lesson_date=lesson_date,
+                    status=Attendance.Status.TRIAL
+                )
                 raise serializers.ValidationError({
                     'lesson_date': 'Пробное посещение уже отмечено для этого студента в этой группе на эту дату'
                 })
+            except Attendance.DoesNotExist:
+                pass
 
         attrs['student'] = student
         attrs['group'] = group
         attrs['enrollment'] = enrollment
+        attrs['lesson'] = lesson
         attrs.pop('student_id', None)
         attrs.pop('group_id', None)
         attrs.pop('enrollment_id', None)
+        attrs.pop('lesson_id', None)
         
         return attrs
 
     def create(self, validated_data):
+        from django.db import IntegrityError
         validated_data['marked_by'] = self.context['request'].user
-        return super().create(validated_data)
+        try:
+            return super().create(validated_data)
+        except IntegrityError:
+            raise serializers.ValidationError({
+                'lesson_date': 'Посещаемость уже отмечена для этого студента на эту дату'
+            })
 
 
 class AttendanceUpdateSerializer(serializers.ModelSerializer):
@@ -174,6 +193,7 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
     """Сериализатор для массового создания записей посещаемости"""
     group_id = serializers.UUIDField()
     lesson_date = serializers.DateField()
+    lesson_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
     attendances = serializers.ListField(
         child=serializers.DictField(),
         write_only=True
@@ -182,15 +202,21 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         group_id = attrs.get('group_id')
         lesson_date = attrs.get('lesson_date')
+        lesson_id = attrs.get('lesson_id')
         attendances = attrs.get('attendances')
 
-        # Проверка группы
         try:
             group = Group.objects.get(id=group_id)
         except Group.DoesNotExist:
             raise serializers.ValidationError({'group_id': 'Группа не найдена'})
 
-        # Валидация каждой записи
+        lesson = None
+        if lesson_id:
+            try:
+                lesson = Lesson.objects.get(id=lesson_id)
+            except Lesson.DoesNotExist:
+                raise serializers.ValidationError({'lesson_id': 'Занятие не найдено'})
+
         student_ids = [a.get('student_id') for a in attendances]
         enrollments = Enrollment.objects.filter(
             group=group,
@@ -205,8 +231,9 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
 
         for i, attendance in enumerate(attendances):
             student_id = attendance.get('student_id')
-            status = attendance.get('status', Attendance.Status.PRESENT)
+            att_status = attendance.get('status', Attendance.Status.PRESENT)
             note = attendance.get('note', '')
+            grade = attendance.get('grade')
 
             if not student_id:
                 errors[f'attendances_{i}_student_id'] = ['student_id обязателен']
@@ -218,7 +245,6 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
 
             enrollment = enrollment_map[student_id]
 
-            # Проверка на дублирование
             if Attendance.objects.filter(
                 enrollment=enrollment,
                 lesson_date=lesson_date
@@ -230,9 +256,11 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
                 'enrollment': enrollment,
                 'student': enrollment.student,
                 'group': group,
+                'lesson': lesson,
                 'lesson_date': lesson_date,
-                'status': status,
-                'note': note
+                'status': att_status,
+                'note': note,
+                'grade': grade,
             })
 
         if errors:
@@ -240,11 +268,12 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
 
         attrs['validated_attendances'] = validated_attendances
         attrs['group'] = group
+        attrs['lesson'] = lesson
         return attrs
 
     def create(self, validated_data):
+        from django.db import IntegrityError
         attendances_to_create = validated_data['validated_attendances']
-        group = validated_data['group']
         marked_by = self.context['request'].user
 
         attendances = []
@@ -254,14 +283,108 @@ class AttendanceBulkCreateSerializer(serializers.Serializer):
                     enrollment=data['enrollment'],
                     student=data['student'],
                     group=data['group'],
+                    lesson=data['lesson'],
                     lesson_date=data['lesson_date'],
                     status=data['status'],
                     note=data['note'],
+                    grade=data['grade'],
                     marked_by=marked_by
                 )
             )
 
-        return Attendance.objects.bulk_create(attendances)
+        try:
+            return Attendance.objects.bulk_create(attendances)
+        except IntegrityError:
+            raise serializers.ValidationError({
+                'lesson_date': 'Посещаемость уже отмечена для некоторых студентов на эту дату'
+            })
+
+
+# ==================== LESSON SERIALIZERS ====================
+
+class LessonListSerializer(serializers.ModelSerializer):
+    group_name = serializers.CharField(source='group.name', read_only=True)
+    course_name = serializers.CharField(source='group.course.name', read_only=True)
+    mentor_name = serializers.CharField(source='mentor.full_name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    attendances_count = serializers.SerializerMethodField()
+    substitute_mentor_name_display = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Lesson
+        fields = [
+            'id', 'group', 'group_name', 'course_name', 'mentor', 'mentor_name',
+            'scheduled_at', 'duration_minutes', 'status', 'status_display',
+            'attendances_count', 'is_rescheduled', 'rescheduled_from_date',
+            'substitute_mentor', 'substitute_mentor_name', 'substitute_mentor_name_display',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_attendances_count(self, obj):
+        return obj.attendances.count()
+
+    def get_substitute_mentor_name_display(self, obj):
+        if obj.substitute_mentor:
+            return obj.substitute_mentor.full_name
+        return obj.substitute_mentor_name or ''
+
+
+class LessonDetailSerializer(LessonListSerializer):
+    attendances = serializers.SerializerMethodField()
+
+    class Meta(LessonListSerializer.Meta):
+        fields = LessonListSerializer.Meta.fields + ['attendances']
+
+    def get_attendances(self, obj):
+        attendances = obj.attendances.select_related('student', 'enrollment').all()
+        return AttendanceListSerializer(attendances, many=True).data
+
+
+class LessonCreateSerializer(serializers.ModelSerializer):
+    group_id = serializers.UUIDField(write_only=True)
+
+    class Meta:
+        model = Lesson
+        fields = ['id', 'group_id', 'scheduled_at', 'duration_minutes', 'status']
+
+    def validate_group_id(self, value):
+        from groups.models import Group
+        if not Group.objects.filter(id=value).exists():
+            raise serializers.ValidationError('Группа не найдена')
+        return value
+
+    def create(self, validated_data):
+        from groups.models import Group
+        group_id = validated_data.pop('group_id')
+        group = Group.objects.get(id=group_id)
+        validated_data['group'] = group
+        validated_data['mentor'] = group.mentor
+        return super().create(validated_data)
+
+
+class LessonUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Lesson
+        fields = ['scheduled_at', 'duration_minutes', 'status', 'substitute_mentor', 'substitute_mentor_name']
+
+
+class LessonRescheduleSerializer(serializers.Serializer):
+    new_date = serializers.DateTimeField(help_text="Новая дата и время урока")
+
+
+class LessonCancelSerializer(serializers.Serializer):
+    pass
+
+
+class LessonSubstituteSerializer(serializers.Serializer):
+    substitute_mentor_id = serializers.UUIDField(required=False, allow_null=True, help_text="ID ментора-заменителя")
+    substitute_mentor_name = serializers.CharField(max_length=200, required=False, allow_blank=True, help_text="Имя заменяющего (не из системы)")
+
+    def validate(self, attrs):
+        if not attrs.get('substitute_mentor_id') and not attrs.get('substitute_mentor_name'):
+            raise serializers.ValidationError('Необходимо указать ментора-заменителя или имя')
+        return attrs
 
 
 # ==================== MENTOR ATTENDANCE SERIALIZERS ====================
@@ -406,6 +529,8 @@ class MentorAttendanceStatsSerializer(serializers.Serializer):
     total_days = serializers.IntegerField(help_text="Всего дней посещений")
     total_check_ins = serializers.IntegerField(help_text="Всего отметок прихода")
     total_check_outs = serializers.IntegerField(help_text="Всего отметок ухода")
+    only_check_in_days = serializers.IntegerField(help_text="Дней только с приходом (без ухода)")
+    no_check_in_days = serializers.IntegerField(help_text="Дней без прихода")
     avg_work_duration_minutes = serializers.FloatField(
         allow_null=True,
         help_text="Средняя длительность работы (мин)"
@@ -414,6 +539,20 @@ class MentorAttendanceStatsSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Общая длительность работы (мин)"
     )
+    avg_check_in_time = serializers.CharField(
+        allow_null=True,
+        help_text="Среднее время прихода (HH:MM)"
+    )
+    earliest_check_in = serializers.CharField(
+        allow_null=True,
+        help_text="Самый ранний приход (HH:MM)"
+    )
+    latest_check_in = serializers.CharField(
+        allow_null=True,
+        help_text="Самый поздний приход (HH:MM)"
+    )
+    different_device_count = serializers.IntegerField(help_text="Посещений с другого устройства")
+    attendance_rate = serializers.FloatField(help_text="Процент дней с полным посещением")
 
 
 # ==================== MENTOR QR TOKEN SERIALIZERS ====================
@@ -425,14 +564,13 @@ class MentorQRTokenSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MentorQRToken
-        fields = ['id', 'token', 'mentor_id', 'mentor_name', 'qr_url', 'expires_at', 'is_used']
+        fields = ['id', 'token', 'mentor_id', 'mentor_name', 'qr_url', 'expires_at', 'use_count']
         read_only_fields = fields
 
     def get_qr_url(self, obj) -> str:
-        request = self.context.get('request')
-        if request:
-            return request.build_absolute_uri(f'/api/attendance/mentor-attendance/scan/{obj.token}/')
-        return f'/api/attendance/mentor-attendance/scan/{obj.token}/'
+        from django.conf import settings
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+        return f'{frontend_url}/mentor-attendance/scan/{obj.token}/'
 
 
 class MentorQRTokenCreateSerializer(serializers.Serializer):

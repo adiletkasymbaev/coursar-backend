@@ -3,23 +3,55 @@ from django.db import models
 from accounts.models import User
 from groups.models import Enrollment
 
+class Lesson(models.Model):
+    class Status(models.TextChoices):
+        SCHEDULED = 'scheduled', 'Запланировано'
+        ONGOING   = 'ongoing',   'Идёт'
+        COMPLETED = 'completed', 'Завершено'
+        CANCELLED = 'cancelled', 'Отменено'
+
+    id               = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    group            = models.ForeignKey('groups.Group', on_delete=models.PROTECT, related_name='lessons')
+    mentor           = models.ForeignKey('people.Mentor', on_delete=models.PROTECT, related_name='lessons')
+    scheduled_at     = models.DateTimeField()
+    duration_minutes = models.PositiveSmallIntegerField(default=60)
+    status           = models.CharField(max_length=20, choices=Status.choices, default=Status.SCHEDULED)
+
+    is_rescheduled = models.BooleanField(default=False, help_text="Урок перенесён")
+    rescheduled_from_date = models.DateTimeField(null=True, blank=True, help_text="Исходная дата до переноса")
+    substitute_mentor = models.ForeignKey('people.Mentor', on_delete=models.SET_NULL, null=True, blank=True, related_name='substitute_lessons', help_text="Ментор-заменитель")
+    substitute_mentor_name = models.CharField(max_length=200, blank=True, help_text="Имя заменяющего (если не ментор из системы)")
+
+    created_at       = models.DateTimeField(auto_now_add=True)
+    updated_at       = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-scheduled_at']
+
+    def __str__(self):
+        return f"{self.group.name} | {self.scheduled_at:%Y-%m-%d %H:%M}"
+
+
 class Attendance(models.Model):
     class Status(models.TextChoices):
         PRESENT = 'present',  'Присутствовал'
         ABSENT  = 'absent',   'Отсутствовал'
         LATE    = 'late',     'Опоздал'
         TRIAL   = 'trial',    'Пробный'
+        EXCUSED = 'excused',  'Уважительная причина'
 
     id          = models.UUIDField(primary_key=True, default=uuid.uuid4)
     enrollment = models.ForeignKey(Enrollment, null=True, blank=True,
-                               on_delete=models.PROTECT,
-                                related_name='attendances')
+                                on_delete=models.PROTECT,
+                                 related_name='attendances')
     student    = models.ForeignKey('people.Student', on_delete=models.PROTECT,
                                 related_name='attendances')
     group      = models.ForeignKey('groups.Group', on_delete=models.PROTECT,
                                 related_name='attendances')
+    lesson     = models.ForeignKey('Lesson', on_delete=models.PROTECT, null=True, blank=True, related_name='attendances')
     lesson_date = models.DateField()
     status      = models.CharField(max_length=10, choices=Status.choices)
+    grade       = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, help_text="Оценка (опционально)")
     note        = models.TextField(blank=True)
     marked_by   = models.ForeignKey(User, on_delete=models.PROTECT)
     marked_at   = models.DateTimeField(auto_now_add=True)
@@ -41,7 +73,8 @@ class Attendance(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.enrollment.student} | {self.lesson_date} | {self.status}"
+        student_name = self.student.last_name if self.student else 'Unknown'
+        return f"{student_name} | {self.lesson_date} | {self.status}"
     
     def clean(self):
         from django.core.exceptions import ValidationError
@@ -128,8 +161,9 @@ class MentorAttendance(models.Model):
 
 class MentorQRToken(models.Model):
     """
-    Одноразовые токены для QR-кодов посещений менторов.
-    Токен привязывается к ментору и устройству при первом сканировании.
+    Токены для QR-кодов посещений менторов.
+    Токен привязывается к ментору и устройству при сканировании.
+    Один токен = 1 использование (приход ИЛИ уход).
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4)
@@ -138,7 +172,7 @@ class MentorQRToken(models.Model):
         related_name='qr_tokens'
     )
     token = models.CharField(max_length=64, unique=True, db_index=True)
-    is_used = models.BooleanField(default=False)
+    use_count = models.PositiveSmallIntegerField(default=0)
     used_at = models.DateTimeField(null=True, blank=True)
     # Устройство, с которого впервые отсканирован
     device_fingerprint = models.CharField(max_length=500, blank=True)
@@ -149,7 +183,7 @@ class MentorQRToken(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f"QR {self.mentor.full_name} | used={self.is_used}"
+        return f"QR {self.mentor.full_name} | used={self.use_count > 0}"
 
     @property
     def is_expired(self):
@@ -157,5 +191,9 @@ class MentorQRToken(models.Model):
         return timezone.now() > self.expires_at
 
     @property
+    def is_fully_used(self):
+        return self.use_count >= 1
+
+    @property
     def is_valid(self):
-        return not self.is_used and not self.is_expired
+        return not self.is_fully_used and not self.is_expired

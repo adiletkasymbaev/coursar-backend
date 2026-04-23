@@ -1,9 +1,9 @@
 from rest_framework import status, filters, generics
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, BasePermission
 from rest_framework.pagination import PageNumberPagination
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample, OpenApiTypes
 from drf_spectacular.types import OpenApiTypes
 
 from people.models import Student, Mentor
@@ -14,6 +14,11 @@ from people.serializers import (
     MentorListSerializer, MentorCreateSerializer,
     MentorDetailSerializer, MentorUpdateSerializer
 )
+
+
+class IsDirector(BasePermission):
+    def has_permission(self, request, view):
+        return request.user and request.user.is_authenticated and request.user.role == 'director'
 
 
 class StandardPagination(PageNumberPagination):
@@ -51,7 +56,12 @@ class StudentListView(generics.ListAPIView):
     ordering = ['-created_at']
 
     def get_queryset(self):
-        return Student.objects.select_related('created_by').all()
+        queryset = Student.objects.select_related('created_by').all()
+        if self.request.user.role == 'mentor' and self.request.user.mentor_profile:
+            queryset = queryset.filter(
+                enrollments__group__mentor=self.request.user.mentor_profile
+            ).distinct()
+        return queryset
 
 
 @extend_schema(
@@ -325,3 +335,68 @@ class MentorDeleteView(generics.DestroyAPIView):
                 'detail': 'Нельзя удалить ментора с активными группами'
             })
         instance.delete()
+
+
+@extend_schema(
+    tags=['people'],
+    summary='Учётные данные ментора (только для директора)',
+    description='Получение логина и пароля ментора. Доступно только для роли director.',
+    responses={
+        200: OpenApiTypes.OBJECT,
+        403: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT
+    }
+)
+class MentorCredentialsView(generics.RetrieveAPIView):
+    """Учётные данные ментора (только для директора)"""
+    permission_classes = [IsAuthenticated, IsDirector]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return Mentor.objects.all()
+
+    def retrieve(self, request, *args, **kwargs):
+        mentor = self.get_object()
+        user = getattr(mentor, 'django_user', None)
+        if not user:
+            return Response(
+                {'detail': 'У ментора нет учётной записи'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        return Response({
+            'username': user.username,
+            'password': mentor.generated_password,
+            'full_name': mentor.full_name,
+        })
+
+
+@extend_schema(
+    tags=['people'],
+    summary='Учётные данные ученика (только для директора)',
+    description='Получение логина и пароля ученика. Доступно только для роли director.',
+    responses={
+        200: OpenApiTypes.OBJECT,
+        403: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT
+    }
+)
+class StudentCredentialsView(generics.RetrieveAPIView):
+    permission_classes = [IsAuthenticated, IsDirector]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return Student.objects.all()
+
+    def retrieve(self, request, *args, **kwargs):
+        student = self.get_object()
+        user = getattr(student, 'django_user', None)
+        if not user:
+            return Response(
+                {'detail': 'У ученика нет учётной записи'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        return Response({
+            'username': user.username,
+            'password': student.generated_password,
+            'full_name': f"{student.last_name} {student.first_name}",
+        })

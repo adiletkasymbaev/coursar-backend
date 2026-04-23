@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     'drf_spectacular',
 
     # Custom
+    'config.apps.ConfigAppConfig',
     'accounts',
     'attendance',
     'audit',
@@ -115,6 +116,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Custom User Model
 AUTH_USER_MODEL = 'accounts.User'
+
+# === FRONTEND URL ===
+FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173')
 
 # === CORS HEADERS ===
 # CORS_ALLOWED_ORIGINS = [

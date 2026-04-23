@@ -65,9 +65,12 @@ class GroupListView(generics.ListAPIView):
     ordering = ['-started_at']
 
     def get_queryset(self):
-        return Group.objects.select_related(
+        queryset = Group.objects.select_related(
             'course', 'mentor', 'room'
         ).all()
+        if self.request.user.role == 'mentor' and self.request.user.mentor_profile:
+            queryset = queryset.filter(mentor=self.request.user.mentor_profile)
+        return queryset
 
 
 @extend_schema(
