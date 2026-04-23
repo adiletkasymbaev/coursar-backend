@@ -16,8 +16,6 @@ db.sqlite3-journal
 /media
 /staticfiles
 /static
-/config
-/config/*
 
 # Environment
 .env
